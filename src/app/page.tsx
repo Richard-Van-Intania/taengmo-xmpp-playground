@@ -5,6 +5,7 @@ import ConnectDialog, {
   type ConnectCredentials,
 } from "@/components/ConnectDialog";
 import MessageInput from "@/components/MessageInput";
+import MessageList, { type UIMessage } from "@/components/MessageList";
 import { type ConnectionStatus, NS, XMPPClient } from "@/xmpp";
 
 export default function Home() {
@@ -13,6 +14,8 @@ export default function Home() {
   const [status, setStatus] = useState<ConnectionStatus>("disconnected");
 
   const [jid, setJid] = useState<string | null>(null);
+
+  const [messages, setMessages] = useState<UIMessage[]>([]);
 
   function connect({ username, password }: ConnectCredentials) {
     clientRef.current?.disconnect();
@@ -33,6 +36,7 @@ export default function Home() {
 
       if (status === "disconnected" || status === "error") {
         setJid(null);
+        setMessages([]);
       }
     };
 
@@ -46,6 +50,21 @@ export default function Home() {
 
     client.onMessage = (message) => {
       console.log("Incoming message:", message);
+
+      if (message.type !== "chat" || !message.body || !message.from) {
+        return;
+      }
+
+      const incoming: UIMessage = {
+        id: crypto.randomUUID(),
+        from: message.from,
+        to: message.to ?? client.jid ?? "",
+        body: message.body,
+        timestamp: new Date(),
+        isMine: false,
+      };
+
+      setMessages((previous) => [...previous, incoming]);
     };
 
     client.onPresence = (presence) => {
@@ -120,19 +139,25 @@ export default function Home() {
   function handleSendMessage(to: string, body: string) {
     const client = clientRef.current;
 
-    if (!client?.isOnline) return;
+    if (!client?.isOnline || !client.jid) return;
 
     const id = client.sendMessage({
       to,
       body,
     });
 
-    console.log("Sent message:", {
+    const outgoing: UIMessage = {
       id,
       from: client.jid,
       to,
       body,
-    });
+      timestamp: new Date(),
+      isMine: true,
+    };
+
+    setMessages((previous) => [...previous, outgoing]);
+
+    console.log("Sent message:", outgoing);
   }
 
   function disconnect() {
@@ -169,7 +194,13 @@ export default function Home() {
         Disconnect
       </button>
 
-      <MessageInput onSend={handleSendMessage} disabled={status !== "online"} />
+      <MessageList messages={messages} />
+
+      <MessageInput
+        key={jid ?? "offline"}
+        onSend={handleSendMessage}
+        disabled={status !== "online"}
+      />
     </main>
   );
 }
