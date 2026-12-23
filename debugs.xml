@@ -1,3 +1,1 @@
-<iq xmlns="${NS.CLIENT}" type="get" to="localhost" id="disco-info-1">
-    <query xmlns="${NS.DISCO_INFO}"/>
-</iq>
+<auth xmlns="${NS.SASL}" mechanism="PLAIN">${encoded}</auth>

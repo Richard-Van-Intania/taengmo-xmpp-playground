@@ -1,37 +1,21 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-
-const NS = {
-  CLIENT: "jabber:client",
-  DISCO_INFO: "http://jabber.org/protocol/disco#info",
-  DISCO_ITEMS: "http://jabber.org/protocol/disco#items",
-  MAM: "urn:xmpp:mam:2",
-  CARBONS: "urn:xmpp:carbons:2",
-  UPLOAD: "urn:xmpp:http:upload:0",
-  PING: "urn:xmpp:ping",
-  BLOCKING: "urn:xmpp:blocking",
-  MUC: "http://jabber.org/protocol/muc",
-} as const;
+import {
+  authenticatePlain,
+  getAuthMechanisms,
+  IQManager,
+  NS,
+  parseMessage,
+  parsePresence,
+  sendMessage,
+  sendPresence,
+  sendUnavailablePresence,
+} from "@/xmpp";
 
 export default function Page() {
   const socketRef = useRef<WebSocket | null>(null);
   const [status, setStatus] = useState("Disconnected");
-
-  function authenticate(socket: WebSocket, username: string, password: string) {
-    if (!socket.url.startsWith("wss://")) {
-      throw new Error("Authentication requires WSS");
-    }
-
-    const credentials = `\0${username}\0${password}`;
-
-    const bytes = new TextEncoder().encode(credentials);
-    const encoded = btoa(String.fromCharCode(...bytes));
-
-    socket.send(
-      `<auth xmlns="urn:ietf:params:xml:ns:xmpp-sasl" mechanism="PLAIN">${encoded}</auth>`,
-    );
-  }
 
   function openStream(socket: WebSocket) {
     socket.send(
@@ -39,41 +23,34 @@ export default function Page() {
     );
   }
 
-  function bindResource(socket: WebSocket) {
-    socket.send(`<iq xmlns="jabber:client" type="set" id="bind-1">
-    <bind xmlns="urn:ietf:params:xml:ns:xmpp-bind"/>
-</iq>`);
-  }
+  async function bindResource(iq: IQManager): Promise<string> {
+    const bind = document.createElementNS(NS.BIND, "bind");
 
-  function sendPresence(socket: WebSocket) {
-    socket.send(`<presence xmlns="jabber:client"/>`);
-  }
+    const response = await iq.request({
+      type: "set",
+      payload: bind,
+    });
 
-  function sendMessage(to: string, body: string) {
-    const socket = socketRef.current;
+    const jid = response.getElementsByTagNameNS(NS.BIND, "jid")[0]?.textContent;
 
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
-      return;
+    if (!jid) {
+      throw new Error("Resource binding returned no JID");
     }
 
-    const ns = "jabber:client";
+    return jid;
+  }
 
-    const message = document.createElementNS(ns, "message");
+  function handleSendMessage() {
+    const socket = socketRef.current;
 
-    message.setAttribute("to", to);
-    message.setAttribute("type", "chat");
-    message.setAttribute("id", crypto.randomUUID());
+    if (!socket || status !== "Online") return;
 
-    const content = document.createElementNS(ns, "body");
-    content.textContent = body;
+    const id = sendMessage(socket, {
+      to: "bob@localhost",
+      body: "Hello Bob from Next.js!",
+    });
 
-    message.appendChild(content);
-
-    const xml = new XMLSerializer().serializeToString(message);
-
-    console.log("Sending:", xml);
-
-    socket.send(xml);
+    console.log("Sent message ID:", id);
   }
 
   function discoverInfo(socket: WebSocket) {
@@ -134,6 +111,8 @@ export default function Page() {
 
     socketRef.current = socket;
 
+    const iq = new IQManager(socket, "localhost");
+
     socket.onopen = () => {
       console.log("WebSocket connected");
       console.log("Protocol:", socket.protocol);
@@ -143,15 +122,18 @@ export default function Page() {
       openStream(socket);
     };
 
-    socket.onmessage = (event) => {
+    socket.onmessage = async (event) => {
       console.log("Received:", event.data);
 
       const parser = new DOMParser();
+
       const document = parser.parseFromString(event.data, "application/xml");
 
       const root = document.documentElement;
 
-      const sasl = "urn:ietf:params:xml:ns:xmpp-sasl";
+      if (iq.handleResponse(root)) {
+        return;
+      }
 
       switch (root.localName) {
         case "open":
@@ -159,9 +141,7 @@ export default function Page() {
           break;
 
         case "features": {
-          const mechanisms = Array.from(
-            root.getElementsByTagNameNS(sasl, "mechanism"),
-          ).map((element) => element.textContent);
+          const mechanisms = getAuthMechanisms(root);
 
           if (mechanisms.includes("PLAIN")) {
             setStatus("Authenticating");
@@ -169,42 +149,60 @@ export default function Page() {
             const password = window.prompt("Alice's password");
 
             if (password !== null) {
-              authenticate(socket, "alice", password);
+              authenticatePlain(socket, "alice", password);
             }
 
             break;
           }
 
-          const bind = root.getElementsByTagNameNS(
-            "urn:ietf:params:xml:ns:xmpp-bind",
-            "bind",
-          );
+          const bind = root.getElementsByTagNameNS(NS.BIND, "bind");
 
           if (bind.length > 0) {
-            setStatus("Binding resource");
-            bindResource(socket);
+            try {
+              setStatus("Binding resource");
+
+              const jid = await bindResource(iq);
+
+              console.log("Resource bound:", jid);
+
+              sendPresence(socket);
+
+              discoverInfo(socket);
+              discoverItems(socket);
+
+              setStatus("Online");
+            } catch (error) {
+              console.error("Binding failed:", error);
+
+              if (socket.readyState === WebSocket.OPEN) {
+                setStatus("Binding failed");
+              }
+            }
           }
 
           break;
         }
 
-        case "success":
-          if (root.namespaceURI !== sasl) break;
+        case "success": {
+          if (root.namespaceURI !== NS.SASL) break;
 
           console.log("Authentication successful");
 
           setStatus("Authenticated");
-
           openStream(socket);
-          break;
 
-        case "failure":
-          if (root.namespaceURI !== sasl) break;
+          break;
+        }
+
+        case "failure": {
+          if (root.namespaceURI !== NS.SASL) break;
 
           console.error("Authentication failed");
 
           setStatus("Authentication failed");
+
           break;
+        }
 
         case "iq": {
           const id = root.getAttribute("id");
@@ -212,37 +210,12 @@ export default function Page() {
 
           if (type === "error") {
             console.error("IQ error:", id, event.data);
-
-            if (id === "bind-1") {
-              setStatus("Binding failed");
-            }
-
             break;
           }
 
           if (type !== "result") break;
 
           switch (id) {
-            case "bind-1": {
-              const jid = root.getElementsByTagNameNS(
-                "urn:ietf:params:xml:ns:xmpp-bind",
-                "jid",
-              )[0]?.textContent;
-
-              if (jid) {
-                console.log("Resource bound:", jid);
-
-                sendPresence(socket);
-
-                discoverInfo(socket);
-                discoverItems(socket);
-
-                setStatus("Online");
-              }
-
-              break;
-            }
-
             case "disco-info-1": {
               const query = root.getElementsByTagNameNS(
                 NS.DISCO_INFO,
@@ -274,49 +247,17 @@ export default function Page() {
         }
 
         case "presence": {
-          const from = root.getAttribute("from");
+          const presence = parsePresence(root);
 
-          const type = root.getAttribute("type") ?? "available";
-
-          const show = root.getElementsByTagName("show")[0]?.textContent;
-
-          const status = root.getElementsByTagName("status")[0]?.textContent;
-
-          const priority =
-            root.getElementsByTagName("priority")[0]?.textContent;
-
-          console.log("Presence:", {
-            from,
-            type,
-            show,
-            status,
-            priority,
-          });
+          console.log("Presence:", presence);
 
           break;
         }
 
         case "message": {
-          const from = root.getAttribute("from");
-          const to = root.getAttribute("to");
-          const id = root.getAttribute("id");
-          const type = root.getAttribute("type");
+          const message = parseMessage(root);
 
-          const body = Array.from(root.children).find(
-            (element) =>
-              element.localName === "body" &&
-              element.namespaceURI === "jabber:client",
-          )?.textContent;
-
-          if (type === "chat" && body) {
-            console.log("Incoming message:", {
-              id,
-              from,
-              to,
-              type,
-              body,
-            });
-          }
+          console.log("Incoming message:", message);
 
           break;
         }
@@ -332,19 +273,30 @@ export default function Page() {
     };
 
     socket.onclose = (event) => {
-      console.log("WebSocket closed", {
+      console.log("WebSocket closed:", {
         code: event.code,
         reason: event.reason,
         wasClean: event.wasClean,
       });
 
+      iq.clear();
+
       socketRef.current = null;
+
       setStatus("Disconnected");
     };
   }
 
   function disconnect() {
-    socketRef.current?.close(1000, "User disconnected");
+    const socket = socketRef.current;
+
+    if (!socket) return;
+
+    if (status === "Online") {
+      sendUnavailablePresence(socket);
+    }
+
+    socket.close(1000, "User disconnected");
   }
 
   useEffect(() => {
@@ -368,7 +320,7 @@ export default function Page() {
       <button
         type="button"
         disabled={status !== "Online"}
-        onClick={() => sendMessage("bob@localhost", "Hello Bob from Next.js!")}
+        onClick={handleSendMessage}
         className="cursor-pointer rounded bg-blue-600 px-4 py-2 text-white"
       >
         Send message

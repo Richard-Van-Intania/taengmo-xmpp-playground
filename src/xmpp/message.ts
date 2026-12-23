@@ -1,0 +1,98 @@
+import { NS } from "./namespaces";
+
+export type MessageType =
+  | "chat"
+  | "groupchat"
+  | "normal"
+  | "headline"
+  | "error";
+
+export interface StanzaId {
+  id: string;
+  by: string;
+}
+
+export interface ChatMessage {
+  id: string | null;
+  from: string | null;
+  to: string | null;
+  type: string;
+  body: string | null;
+  originId: string | null;
+  stanzaIds: StanzaId[];
+}
+
+export interface SendMessageOptions {
+  to: string;
+  body: string;
+  type?: MessageType;
+}
+
+export function sendMessage(
+  socket: WebSocket,
+  options: SendMessageOptions,
+): string {
+  if (socket.readyState !== WebSocket.OPEN) {
+    throw new Error("WebSocket is not connected");
+  }
+
+  const id = crypto.randomUUID();
+
+  const message = document.createElementNS(NS.CLIENT, "message");
+
+  message.setAttribute("to", options.to);
+  message.setAttribute("type", options.type ?? "chat");
+  message.setAttribute("id", id);
+
+  const body = document.createElementNS(NS.CLIENT, "body");
+  body.textContent = options.body;
+
+  const originId = document.createElementNS(NS.SID, "origin-id");
+  originId.setAttribute("id", id);
+
+  message.appendChild(body);
+  message.appendChild(originId);
+
+  const xml = new XMLSerializer().serializeToString(message);
+
+  socket.send(xml);
+
+  return id;
+}
+
+export function parseMessage(root: Element): ChatMessage {
+  const children = Array.from(root.children);
+
+  const body = children.find(
+    (element) =>
+      element.localName === "body" && element.namespaceURI === NS.CLIENT,
+  );
+
+  const originId = children.find(
+    (element) =>
+      element.localName === "origin-id" && element.namespaceURI === NS.SID,
+  );
+
+  const stanzaIds: StanzaId[] = [];
+
+  for (const element of children) {
+    if (element.localName === "stanza-id" && element.namespaceURI === NS.SID) {
+      const id = element.getAttribute("id");
+      const by = element.getAttribute("by");
+
+      if (id && by) {
+        stanzaIds.push({ id, by });
+      }
+    }
+  }
+
+  return {
+    id: root.getAttribute("id"),
+    from: root.getAttribute("from"),
+    to: root.getAttribute("to"),
+    type: root.getAttribute("type") ?? "normal",
+    body: body?.textContent ?? null,
+    originId: originId?.getAttribute("id") ?? null,
+    stanzaIds,
+  };
+}
