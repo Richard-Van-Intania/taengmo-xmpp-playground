@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import ConnectDialog, {
   type ConnectCredentials,
 } from "@/components/ConnectDialog";
+import MessageInput from "@/components/MessageInput";
 import { type ConnectionStatus, NS, XMPPClient } from "@/xmpp";
 
 export default function Home() {
@@ -116,17 +117,22 @@ export default function Home() {
     }
   }
 
-  function handleSendMessage() {
+  function handleSendMessage(to: string, body: string) {
     const client = clientRef.current;
 
     if (!client?.isOnline) return;
 
     const id = client.sendMessage({
-      to: "bob@localhost",
-      body: "Hello Bob from Next.js!",
+      to,
+      body,
     });
 
-    console.log("Sent message:", id);
+    console.log("Sent message:", {
+      id,
+      from: client.jid,
+      to,
+      body,
+    });
   }
 
   function disconnect() {
@@ -163,14 +169,7 @@ export default function Home() {
         Disconnect
       </button>
 
-      <button
-        type="button"
-        onClick={handleSendMessage}
-        disabled={status !== "online"}
-        className="cursor-pointer rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
-      >
-        Send message
-      </button>
+      <MessageInput onSend={handleSendMessage} disabled={status !== "online"} />
     </main>
   );
 }
