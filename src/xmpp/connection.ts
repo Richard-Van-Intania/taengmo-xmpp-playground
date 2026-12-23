@@ -1,0 +1,378 @@
+import { authenticatePlain, getAuthMechanisms } from "./authentication";
+import {
+  type DiscoInfo,
+  type DiscoItem,
+  discoverInfo,
+  discoverItems,
+} from "./discovery";
+import { IQManager } from "./iq";
+import {
+  type ChatMessage,
+  parseMessage,
+  type SendMessageOptions,
+  sendMessage,
+} from "./message";
+import { NS } from "./namespaces";
+import {
+  type Presence,
+  type PresenceOptions,
+  parsePresence,
+  sendPresence,
+  sendUnavailablePresence,
+} from "./presence";
+
+export type ConnectionStatus =
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "authenticating"
+  | "authenticated"
+  | "binding"
+  | "online"
+  | "error";
+
+export interface XMPPClientOptions {
+  url: string;
+  domain: string;
+  username: string;
+  password: string;
+}
+
+export class XMPPClient {
+  private socket: WebSocket | null = null;
+
+  private iq: IQManager | null = null;
+
+  private readonly options: XMPPClientOptions;
+
+  private _status: ConnectionStatus = "disconnected";
+
+  private _jid: string | null = null;
+
+  public onStatusChange?: (status: ConnectionStatus) => void;
+
+  public onMessage?: (message: ChatMessage) => void;
+
+  public onPresence?: (presence: Presence) => void;
+
+  public onError?: (error: Error) => void;
+
+  public onOnline?: (jid: string) => void;
+
+  constructor(options: XMPPClientOptions) {
+    this.options = options;
+  }
+
+  get status(): ConnectionStatus {
+    return this._status;
+  }
+
+  get jid(): string | null {
+    return this._jid;
+  }
+
+  get isOnline(): boolean {
+    return this._status === "online";
+  }
+
+  private setStatus(status: ConnectionStatus): void {
+    this._status = status;
+
+    this.onStatusChange?.(status);
+  }
+
+  public connect(): void {
+    if (this.socket) return;
+
+    this.setStatus("connecting");
+
+    let socket: WebSocket;
+
+    try {
+      socket = new WebSocket(this.options.url, "xmpp");
+    } catch (error) {
+      this.setStatus("error");
+      this.onError?.(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+
+    this.socket = socket;
+
+    const iq = new IQManager(socket, this.options.domain);
+
+    this.iq = iq;
+
+    socket.onopen = () => {
+      if (this.socket !== socket) return;
+
+      if (socket.protocol !== "xmpp") {
+        this.fail(new Error("XMPP subprotocol not negotiated"));
+        return;
+      }
+
+      this.setStatus("connected");
+
+      this.openStream(socket);
+    };
+
+    socket.onmessage = (event) => {
+      if (this.socket !== socket) return;
+
+      void this.handleStanza(event.data, socket, iq).catch((error) => {
+        if (this.socket !== socket) return;
+
+        this.fail(error instanceof Error ? error : new Error(String(error)));
+      });
+    };
+
+    socket.onerror = () => {
+      if (this.socket !== socket) return;
+
+      this.fail(new Error("WebSocket connection error"));
+    };
+
+    socket.onclose = () => {
+      iq.clear();
+
+      if (this.socket !== socket) return;
+
+      this.socket = null;
+      this.iq = null;
+      this._jid = null;
+
+      if (this._status !== "error") {
+        this.setStatus("disconnected");
+      }
+    };
+  }
+
+  private openStream(socket: WebSocket): void {
+    const open = document.createElementNS(NS.FRAMING, "open");
+
+    open.setAttribute("to", this.options.domain);
+    open.setAttribute("version", "1.0");
+
+    socket.send(new XMLSerializer().serializeToString(open));
+  }
+
+  private async handleStanza(
+    data: string,
+    socket: WebSocket,
+    iq: IQManager,
+  ): Promise<void> {
+    const parser = new DOMParser();
+
+    const xml = parser.parseFromString(data, "application/xml");
+
+    const root = xml.documentElement;
+
+    if (root.localName === "parsererror") {
+      throw new Error("Invalid XMPP XML");
+    }
+
+    if (iq.handleResponse(root)) {
+      return;
+    }
+
+    switch (root.localName) {
+      case "open": {
+        console.log("XMPP stream opened");
+
+        break;
+      }
+
+      case "features": {
+        if (root.namespaceURI !== NS.STREAM) break;
+
+        await this.handleFeatures(root, socket, iq);
+
+        break;
+      }
+
+      case "success": {
+        if (
+          root.namespaceURI !== NS.SASL ||
+          this._status !== "authenticating"
+        ) {
+          break;
+        }
+
+        this.setStatus("authenticated");
+
+        this.openStream(socket);
+
+        break;
+      }
+
+      case "failure": {
+        if (root.namespaceURI !== NS.SASL) break;
+
+        throw new Error("XMPP authentication failed");
+      }
+
+      case "presence": {
+        if (root.namespaceURI !== NS.CLIENT) break;
+
+        const presence = parsePresence(root);
+
+        this.onPresence?.(presence);
+
+        break;
+      }
+
+      case "message": {
+        if (root.namespaceURI !== NS.CLIENT) break;
+
+        const message = parseMessage(root);
+
+        this.onMessage?.(message);
+
+        break;
+      }
+
+      case "iq": {
+        console.log("Unhandled IQ:", data);
+
+        break;
+      }
+
+      case "close": {
+        if (root.namespaceURI !== NS.FRAMING) break;
+
+        socket.close(1000);
+
+        break;
+      }
+
+      case "error": {
+        if (root.namespaceURI !== NS.STREAM) break;
+
+        throw new Error("XMPP stream error");
+      }
+    }
+  }
+
+  private async handleFeatures(
+    root: Element,
+    socket: WebSocket,
+    iq: IQManager,
+  ): Promise<void> {
+    if (this._status === "connected") {
+      const mechanisms = getAuthMechanisms(root);
+
+      if (!mechanisms.includes("PLAIN")) {
+        throw new Error("SASL PLAIN is unavailable");
+      }
+
+      this.setStatus("authenticating");
+
+      authenticatePlain(socket, this.options.username, this.options.password);
+
+      return;
+    }
+
+    if (this._status !== "authenticated") return;
+
+    const bind = root.getElementsByTagNameNS(NS.BIND, "bind");
+
+    if (bind.length === 0) {
+      throw new Error("Resource binding is unavailable");
+    }
+
+    this.setStatus("binding");
+
+    const jid = await this.bindResource(iq);
+
+    if (this.socket !== socket) return;
+
+    this._jid = jid;
+
+    sendPresence(socket);
+
+    this.setStatus("online");
+
+    this.onOnline?.(jid);
+  }
+
+  private async bindResource(iq: IQManager): Promise<string> {
+    const bind = document.createElementNS(NS.BIND, "bind");
+
+    const response = await iq.request({
+      type: "set",
+      payload: bind,
+    });
+
+    const jid = response.getElementsByTagNameNS(NS.BIND, "jid")[0]?.textContent;
+
+    if (!jid) {
+      throw new Error("Resource binding returned no JID");
+    }
+
+    return jid;
+  }
+
+  public sendMessage(options: SendMessageOptions): string {
+    if (!this.socket || !this.isOnline) {
+      throw new Error("XMPP client is offline");
+    }
+
+    return sendMessage(this.socket, options);
+  }
+
+  public sendPresence(options: PresenceOptions = {}): void {
+    if (!this.socket || !this.isOnline) {
+      throw new Error("XMPP client is offline");
+    }
+
+    sendPresence(this.socket, options);
+  }
+
+  public async discoverInfo(to: string, node?: string): Promise<DiscoInfo> {
+    if (!this.iq || !this.isOnline) {
+      throw new Error("XMPP client is offline");
+    }
+
+    return discoverInfo(this.iq, to, node);
+  }
+
+  public async discoverItems(to: string, node?: string): Promise<DiscoItem[]> {
+    if (!this.iq || !this.isOnline) {
+      throw new Error("XMPP client is offline");
+    }
+
+    return discoverItems(this.iq, to, node);
+  }
+
+  private fail(error: Error): void {
+    this.setStatus("error");
+
+    this.socket?.close();
+
+    this.onError?.(error);
+  }
+
+  public disconnect(): void {
+    const socket = this.socket;
+
+    if (!socket) return;
+
+    if (socket.readyState === WebSocket.OPEN) {
+      if (this.isOnline) {
+        sendUnavailablePresence(socket);
+      }
+
+      socket.send(`<close xmlns="${NS.FRAMING}"/>`);
+    }
+
+    this.socket = null;
+
+    this.iq?.clear();
+    this.iq = null;
+
+    this._jid = null;
+
+    socket.close(1000, "User disconnected");
+
+    this.setStatus("disconnected");
+  }
+}
