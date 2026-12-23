@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-
+import ConnectDialog, {
+  type ConnectCredentials,
+} from "@/components/ConnectDialog";
 import { type ConnectionStatus, NS, XMPPClient } from "@/xmpp";
 
 export default function Home() {
@@ -11,17 +13,13 @@ export default function Home() {
 
   const [jid, setJid] = useState<string | null>(null);
 
-  function connect() {
-    const password = window.prompt("Alice's password");
-
-    if (password === null) return;
-
+  function connect({ username, password }: ConnectCredentials) {
     clientRef.current?.disconnect();
 
     const client = new XMPPClient({
       url: "wss://localhost:5443/websocket",
       domain: "localhost",
-      username: "alice",
+      username,
       password,
     });
 
@@ -151,14 +149,10 @@ export default function Home() {
 
       <p>JID: {jid ?? "-"}</p>
 
-      <button
-        type="button"
-        onClick={connect}
+      <ConnectDialog
+        onConnect={connect}
         disabled={status !== "disconnected" && status !== "error"}
-        className="cursor-pointer rounded bg-green-600 px-4 py-2 text-white disabled:opacity-50"
-      >
-        Connect
-      </button>
+      />
 
       <button
         type="button"
