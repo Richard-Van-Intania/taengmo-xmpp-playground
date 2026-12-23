@@ -2,6 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 
+const NS = {
+  CLIENT: "jabber:client",
+  DISCO_INFO: "http://jabber.org/protocol/disco#info",
+  DISCO_ITEMS: "http://jabber.org/protocol/disco#items",
+  MAM: "urn:xmpp:mam:2",
+  CARBONS: "urn:xmpp:carbons:2",
+  UPLOAD: "urn:xmpp:http:upload:0",
+  PING: "urn:xmpp:ping",
+  BLOCKING: "urn:xmpp:blocking",
+  MUC: "http://jabber.org/protocol/muc",
+} as const;
+
 export default function Page() {
   const socketRef = useRef<WebSocket | null>(null);
   const [status, setStatus] = useState("Disconnected");
@@ -62,6 +74,55 @@ export default function Page() {
     console.log("Sending:", xml);
 
     socket.send(xml);
+  }
+
+  function discoverInfo(socket: WebSocket) {
+    socket.send(`<iq xmlns="${NS.CLIENT}" type="get" to="localhost" id="disco-info-1">
+    <query xmlns="${NS.DISCO_INFO}"/>
+</iq>`);
+  }
+  function discoverItems(socket: WebSocket) {
+    socket.send(`<iq xmlns="${NS.CLIENT}" type="get" to="localhost" id="disco-items-1">
+    <query xmlns="${NS.DISCO_ITEMS}"/>
+</iq>`);
+  }
+
+  function handleDiscoInfo(query: Element) {
+    const identities = Array.from(
+      query.getElementsByTagNameNS(NS.DISCO_INFO, "identity"),
+    ).map((element) => ({
+      category: element.getAttribute("category"),
+      type: element.getAttribute("type"),
+      name: element.getAttribute("name"),
+    }));
+
+    const features = new Set(
+      Array.from(query.getElementsByTagNameNS(NS.DISCO_INFO, "feature"))
+        .map((element) => element.getAttribute("var"))
+        .filter((value): value is string => value !== null),
+    );
+
+    console.log("Server identities:", identities);
+    console.log("Server features:", features);
+
+    console.table({
+      messageArchive: features.has(NS.MAM),
+      messageCarbons: features.has(NS.CARBONS),
+      ping: features.has(NS.PING),
+      blocking: features.has(NS.BLOCKING),
+    });
+  }
+
+  function handleDiscoItems(query: Element) {
+    const items = Array.from(
+      query.getElementsByTagNameNS(NS.DISCO_ITEMS, "item"),
+    ).map((element) => ({
+      jid: element.getAttribute("jid"),
+      name: element.getAttribute("name"),
+      node: element.getAttribute("node"),
+    }));
+
+    console.table(items);
   }
 
   function connect() {
@@ -149,24 +210,64 @@ export default function Page() {
           const id = root.getAttribute("id");
           const type = root.getAttribute("type");
 
-          if (id === "bind-1" && type === "result") {
-            const jid = root.getElementsByTagNameNS(
-              "urn:ietf:params:xml:ns:xmpp-bind",
-              "jid",
-            )[0]?.textContent;
+          if (type === "error") {
+            console.error("IQ error:", id, event.data);
 
-            if (jid) {
-              console.log("Resource bound:", jid);
-
-              sendPresence(socket);
-
-              setStatus("Online");
+            if (id === "bind-1") {
+              setStatus("Binding failed");
             }
+
+            break;
           }
 
-          if (id === "bind-1" && type === "error") {
-            console.error("Resource binding failed:", event.data);
-            setStatus("Binding failed");
+          if (type !== "result") break;
+
+          switch (id) {
+            case "bind-1": {
+              const jid = root.getElementsByTagNameNS(
+                "urn:ietf:params:xml:ns:xmpp-bind",
+                "jid",
+              )[0]?.textContent;
+
+              if (jid) {
+                console.log("Resource bound:", jid);
+
+                sendPresence(socket);
+
+                discoverInfo(socket);
+                discoverItems(socket);
+
+                setStatus("Online");
+              }
+
+              break;
+            }
+
+            case "disco-info-1": {
+              const query = root.getElementsByTagNameNS(
+                NS.DISCO_INFO,
+                "query",
+              )[0];
+
+              if (query) {
+                handleDiscoInfo(query);
+              }
+
+              break;
+            }
+
+            case "disco-items-1": {
+              const query = root.getElementsByTagNameNS(
+                NS.DISCO_ITEMS,
+                "query",
+              )[0];
+
+              if (query) {
+                handleDiscoItems(query);
+              }
+
+              break;
+            }
           }
 
           break;
