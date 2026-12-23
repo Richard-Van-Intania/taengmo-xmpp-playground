@@ -36,7 +36,7 @@ export default function MessageInput({
           aria-label="Recipient"
           value={recipient}
           onChange={(event) => setRecipient(event.target.value)}
-          pattern="[^@/\s]+"
+          pattern="[^@\/\s]+"
           disabled={disabled}
           required
           className="min-w-0 flex-1 px-4 py-3 outline-none"

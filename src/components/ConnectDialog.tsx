@@ -74,7 +74,7 @@ export default function ConnectDialog({
                 onChange={(event) => setUsername(event.target.value)}
                 placeholder="alice"
                 autoComplete="username"
-                pattern="[^@/\s]+"
+                pattern="[^@\/\s]+"
                 required
                 className="min-w-0 flex-1 px-3 py-2.5 outline-none"
               />
