@@ -1,0 +1,9 @@
+<message xmlns='jabber:client' xml:lang='en' to='alice@localhost' from='bob@localhost/fluux-wrojxd' type='chat' id='97d0820f-5cb7-4cd3-99d0-39522d15296c'>
+    <archived by='alice@localhost' id='1798013640940561'
+        xmlns='urn:xmpp:mam:tmp'/>
+    <stanza-id by='alice@localhost' id='1798013640940561'
+        xmlns='urn:xmpp:sid:0'/>
+    <active xmlns='http://jabber.org/protocol/chatstates'/>
+    <origin-id xmlns='urn:xmpp:sid:0' id='97d0820f-5cb7-4cd3-99d0-39522d15296c'/>
+    <body>Hello Alice from Fluux!</body>
+</message>
