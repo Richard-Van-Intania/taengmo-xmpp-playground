@@ -417,14 +417,27 @@ export class XMPPClient {
 
     const bareJid = to.split("/")[0];
 
-    if (!this.chatStatePeers.has(bareJid)) return;
+    console.log("Chat state debug:", {
+      to: bareJid,
+      state,
+      supported: this.chatStatePeers.has(bareJid),
+      previous: this.lastChatStates.get(bareJid),
+    });
+
+    if (!this.chatStatePeers.has(bareJid)) {
+      console.log("Chat state skipped: unknown support");
+      return;
+    }
 
     if (this.lastChatStates.get(bareJid) === state) {
+      console.log("Chat state skipped: duplicate");
       return;
     }
 
     sendChatState(this.socket, to, state);
 
     this.lastChatStates.set(bareJid, state);
+
+    console.log("Chat state sent:", state);
   }
 }
