@@ -10,3 +10,4 @@ export * from "./message";
 export * from "./namespaces";
 export * from "./presence";
 export * from "./receipts";
+export * from "./reply";
