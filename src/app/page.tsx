@@ -20,8 +20,14 @@ export default function Home() {
 
   const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set());
 
-  function connect({ username, password }: ConnectCredentials) {
+  const [recipient, setRecipient] = useState("");
+
+  function connect({ username, password, recipient }: ConnectCredentials) {
     clientRef.current?.disconnect();
+
+    setRecipient(recipient);
+    setMessages([]);
+    setTypingUsers(new Set());
 
     const client = new XMPPClient({
       url: "wss://localhost:5443/websocket",
@@ -59,6 +65,9 @@ export default function Home() {
         return;
       }
 
+      if (message.from?.split("/")[0] !== recipient) {
+        return;
+      }
       const incoming: UIMessage = {
         id: crypto.randomUUID(),
         from: message.from,
@@ -80,6 +89,10 @@ export default function Home() {
     };
 
     client.onChatState = (notification) => {
+      if (notification.from.split("/")[0] !== recipient) {
+        return;
+      }
+
       console.log("Chat state:", notification);
 
       const from = notification.from;
@@ -158,32 +171,32 @@ export default function Home() {
     }
   }
 
-  function handleSendMessage(to: string, body: string) {
+  function handleSendMessage(body: string) {
     const client = clientRef.current;
 
-    if (!client?.isOnline || !client.jid) return;
+    if (!client?.isOnline || !client.jid || !recipient) return;
 
     const id = client.sendMessage({
-      to,
+      to: recipient,
       body,
     });
 
     const outgoing: UIMessage = {
       id,
       from: client.jid,
-      to,
+      to: recipient,
       body,
       timestamp: new Date(),
       isMine: true,
     };
 
     setMessages((previous) => [...previous, outgoing]);
-
-    console.log("Sent message:", outgoing);
   }
 
-  function handleChatState(to: string, state: ChatState) {
-    clientRef.current?.sendChatState(to, state);
+  function handleChatState(state: ChatState) {
+    if (!recipient) return;
+
+    clientRef.current?.sendChatState(recipient, state);
   }
 
   function disconnect() {
@@ -205,7 +218,7 @@ export default function Home() {
 
     try {
       const result = await client.getHistory({
-        withJid: "bob@localhost",
+        withJid: recipient,
         max: 20,
       });
 
@@ -237,6 +250,8 @@ export default function Home() {
       <p>Status: {status}</p>
 
       <p>JID: {jid ?? "-"}</p>
+
+      <p>Recipient: {recipient || "-"}</p>
 
       <ConnectDialog
         onConnect={connect}
