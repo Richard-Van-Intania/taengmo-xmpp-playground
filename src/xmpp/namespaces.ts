@@ -38,6 +38,7 @@ export const NS = {
 
   // Services
   UPLOAD: "urn:xmpp:http:upload:0",
+  OOB: "jabber:x:oob",
   BLOCKING: "urn:xmpp:blocking",
   MUC: "http://jabber.org/protocol/muc",
   PUBSUB: "http://jabber.org/protocol/pubsub",
