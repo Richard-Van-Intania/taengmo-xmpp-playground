@@ -7,17 +7,22 @@ import ConnectDialog, {
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import {
+  applyReaction,
   type ChatState,
   type ConnectionStatus,
   type ConversationMessage,
   createReplyFallback,
   getBareJid,
+  getUserReactions,
   markMessageDelivered,
   markMessagesDisplayed,
   mergeMessages,
   NS,
   normalizeMessage,
+  type ReactionState,
+  type ReactionUpdate,
   type ReplyTarget,
+  toggleEmoji,
   XMPPClient,
 } from "@/xmpp";
 
@@ -42,6 +47,10 @@ export default function Home() {
 
   const [replyTo, setReplyTo] = useState<ConversationMessage | null>(null);
 
+  const [reactions, setReactions] = useState<ReactionState>(() => new Map());
+
+  const reactionsRef = useRef<ReactionState>(new Map());
+
   const historyLoadingRef = useRef(false);
   const historyCursorRef = useRef<string | null>(null);
   const hasMoreHistoryRef = useRef(true);
@@ -52,14 +61,14 @@ export default function Home() {
     setRecipient(recipient);
     setMessages([]);
     setTypingUsers(new Set());
+    setReplyTo(null);
 
     resetPagination();
+    resetReactions();
 
     setHistoryCursor(null);
     setHasMoreHistory(true);
     setLoadingHistory(false);
-
-    setReplyTo(null);
 
     const client = new XMPPClient({
       url: "wss://localhost:5443/websocket",
@@ -81,10 +90,10 @@ export default function Home() {
         setJid(null);
         setMessages([]);
         setTypingUsers(new Set());
-
         setReplyTo(null);
 
         resetPagination();
+        resetReactions();
       }
     };
 
@@ -166,6 +175,18 @@ export default function Home() {
       setMessages((previous) =>
         markMessagesDisplayed(previous, marker.id, marker.from),
       );
+    };
+
+    client.onReaction = (reaction) => {
+      if (clientRef.current !== client) return;
+
+      if (getBareJid(reaction.from) !== recipient) {
+        return;
+      }
+
+      console.log("Incoming reaction:", reaction);
+
+      updateReaction(reaction);
     };
 
     client.connect();
@@ -271,6 +292,7 @@ export default function Home() {
             fallbackText: createReplyFallback(reply),
           }
         : null,
+      noStore: false,
     };
 
     setMessages((previous) => mergeMessages(previous, [outgoing]));
@@ -324,6 +346,36 @@ export default function Home() {
       const history = result.messages
         .map((message) => normalizeMessage(message, myJid))
         .filter((message): message is ConversationMessage => message !== null);
+
+      // Restore archived reactions.
+
+      let restoredReactions = reactionsRef.current;
+
+      const myBareJid = getBareJid(myJid);
+
+      for (const archived of result.messages) {
+        if (!archived.reaction || !archived.from || archived.type !== "chat") {
+          continue;
+        }
+
+        const sender = getBareJid(archived.from);
+
+        if (sender !== myBareJid && sender !== recipient) {
+          continue;
+        }
+
+        restoredReactions = applyReaction(restoredReactions, {
+          messageId: archived.reaction.messageId,
+          emojis: archived.reaction.emojis,
+          from: sender,
+          eventId: archived.originId ?? archived.id ?? archived.archiveId,
+          timestamp: archived.timestamp,
+        });
+      }
+
+      reactionsRef.current = restoredReactions;
+
+      setReactions(restoredReactions);
 
       setMessages((previous) => mergeMessages(previous, history));
 
@@ -406,6 +458,62 @@ export default function Home() {
     setReplyTo(null);
   }
 
+  function updateReaction(update: ReactionUpdate) {
+    const next = applyReaction(reactionsRef.current, update);
+
+    reactionsRef.current = next;
+
+    setReactions(next);
+  }
+
+  function resetReactions() {
+    reactionsRef.current = new Map();
+
+    setReactions(reactionsRef.current);
+  }
+
+  function handleReaction(message: ConversationMessage, emoji: string) {
+    const client = clientRef.current;
+
+    if (
+      !client?.isOnline ||
+      !client.jid ||
+      !recipient ||
+      !message.replyTargetId
+    ) {
+      return;
+    }
+
+    const myJid = getBareJid(client.jid);
+
+    const messageId = message.replyTargetId;
+
+    const current = getUserReactions(reactionsRef.current, messageId, myJid);
+
+    const emojis = toggleEmoji(current, emoji);
+
+    const eventId = client.sendReactions(
+      recipient,
+      messageId,
+      emojis,
+      !message.noStore,
+    );
+
+    updateReaction({
+      messageId,
+      emojis,
+      from: myJid,
+      eventId,
+      timestamp: new Date(),
+    });
+
+    console.log("Outgoing reaction:", {
+      messageId,
+      emojis,
+      eventId,
+    });
+  }
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -448,6 +556,9 @@ export default function Home() {
             onLoadOlder={loadOlderMessages}
             onDisplayed={handleDisplayed}
             onReply={handleReply}
+            myJid={jid ?? ""}
+            reactions={reactions}
+            onReact={handleReaction}
           />
         </>
       )}

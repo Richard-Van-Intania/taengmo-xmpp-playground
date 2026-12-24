@@ -8,7 +8,12 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { type ConversationMessage, getBareJid } from "@/xmpp";
+import {
+  type ConversationMessage,
+  getBareJid,
+  type ReactionState,
+} from "@/xmpp";
+import MessageReactions from "./MessageReactions";
 
 interface MessageListProps {
   messages: ConversationMessage[];
@@ -17,6 +22,11 @@ interface MessageListProps {
   onLoadOlder: () => void;
   onDisplayed: (messageId: string) => boolean;
   onReply: (message: ConversationMessage) => void;
+
+  myJid: string;
+  reactions: ReactionState;
+
+  onReact: (message: ConversationMessage, emoji: string) => void;
 }
 
 interface ScrollAnchor {
@@ -39,6 +49,9 @@ export default function MessageList({
   onLoadOlder,
   onDisplayed,
   onReply,
+  myJid,
+  reactions,
+  onReact,
 }: MessageListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -164,7 +177,7 @@ export default function MessageList({
     }
 
     rememberPosition(container);
-  }, [messages]);
+  }, [messages, reactions]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -336,6 +349,14 @@ export default function MessageList({
                 {message.body}
               </p>
             </div>
+
+            {message.replyTargetId && (
+              <MessageReactions
+                myJid={myJid}
+                users={reactions.get(message.replyTargetId)}
+                onReact={(emoji) => onReact(message, emoji)}
+              />
+            )}
 
             <div className="flex items-center gap-1 text-xs text-gray-400">
               <span>
