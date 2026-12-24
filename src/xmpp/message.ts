@@ -1,5 +1,6 @@
 import { isMarkable } from "./markers";
 import { NS } from "./namespaces";
+import { type MessageReaction, parseReactions } from "./reactions";
 import {
   appendReply,
   createReplyFallback,
@@ -30,6 +31,8 @@ export interface ChatMessage {
   stanzaIds: StanzaId[];
   markable: boolean;
   reply: MessageReply | null;
+  reaction: MessageReaction | null;
+  noStore: boolean;
 }
 
 export interface SendMessageOptions {
@@ -144,5 +147,12 @@ export function parseMessage(root: Element): ChatMessage {
     stanzaIds,
     markable: isMarkable(root),
     reply: parsedReply.reply,
+
+    reaction: parseReactions(root),
+
+    noStore: children.some(
+      (element) =>
+        element.namespaceURI === NS.HINTS && element.localName === "no-store",
+    ),
   };
 }
