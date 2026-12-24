@@ -100,6 +100,20 @@ export function sendMessage(socket: WebSocket, options: SendMessageOptions): str
     message.appendChild(hint);
   }
 
+  // XEP-0066 — Out of Band Data
+
+  if (options.attachmentUrl) {
+    const attachment = document.createElementNS(NS.OOB, "x");
+
+    const url = document.createElementNS(NS.OOB, "url");
+
+    url.textContent = options.attachmentUrl;
+
+    attachment.appendChild(url);
+
+    message.appendChild(attachment);
+  }
+
   // XEP-0359 — Origin ID
 
   const originId = document.createElementNS(NS.SID, "origin-id");
