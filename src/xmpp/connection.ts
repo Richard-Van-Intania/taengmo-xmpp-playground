@@ -27,6 +27,12 @@ import {
   sendPresence,
   sendUnavailablePresence,
 } from "./presence";
+import {
+  type DeliveryReceipt,
+  parseReceipt,
+  requestsReceipt,
+  sendReceipt,
+} from "./receipts";
 
 export type ConnectionStatus =
   | "disconnected"
@@ -43,6 +49,7 @@ export interface XMPPClientOptions {
   domain: string;
   username: string;
   password: string;
+  sendReceipts?: boolean;
 }
 
 export class XMPPClient {
@@ -73,6 +80,8 @@ export class XMPPClient {
   public onOnline?: (jid: string) => void;
 
   public onChatState?: (notification: ChatStateNotification) => void;
+
+  public onReceipt?: (receipt: DeliveryReceipt) => void;
 
   constructor(options: XMPPClientOptions) {
     this.options = options;
@@ -244,12 +253,22 @@ export class XMPPClient {
       case "message": {
         if (root.namespaceURI !== NS.CLIENT) break;
 
-        // Archived messages
+        // XEP-0313 — Archived messages
+
         if (this.mam?.handleMessage(root)) {
           break;
         }
 
-        // Chat state notifications
+        // XEP-0184 — Incoming delivery receipts
+
+        const receipt = parseReceipt(root);
+
+        if (receipt) {
+          this.onReceipt?.(receipt);
+        }
+
+        // XEP-0085 — Chat state notifications
+
         const notification = parseChatState(root);
 
         if (notification) {
@@ -260,8 +279,23 @@ export class XMPPClient {
           this.onChatState?.(notification);
         }
 
-        // Live messages
+        // Parse normal messages
+
         const message = parseMessage(root);
+
+        // XEP-0184 — Automatically acknowledge delivery
+
+        if (
+          this.options.sendReceipts === true &&
+          !receipt &&
+          message.type === "chat" &&
+          message.body !== null &&
+          message.id &&
+          message.from &&
+          requestsReceipt(root)
+        ) {
+          sendReceipt(socket, message.from, message.id);
+        }
 
         this.onMessage?.(message);
 

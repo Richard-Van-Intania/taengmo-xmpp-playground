@@ -11,6 +11,7 @@ import {
   type ConnectionStatus,
   type ConversationMessage,
   getBareJid,
+  markMessageDelivered,
   mergeMessages,
   NS,
   normalizeMessage,
@@ -58,6 +59,7 @@ export default function Home() {
       domain: "localhost",
       username,
       password,
+      sendReceipts: true,
     });
 
     clientRef.current = client;
@@ -126,6 +128,20 @@ export default function Home() {
 
         return next;
       });
+    };
+
+    client.onReceipt = (receipt) => {
+      if (clientRef.current !== client) return;
+
+      if (getBareJid(receipt.from) !== recipient) {
+        return;
+      }
+
+      console.log("Delivery receipt:", receipt);
+
+      setMessages((previous) =>
+        markMessageDelivered(previous, receipt.id, receipt.from),
+      );
     };
 
     client.connect();
@@ -210,6 +226,7 @@ export default function Home() {
       body,
       timestamp: new Date(),
       isMine: true,
+      deliveryStatus: "sent",
     };
 
     setMessages((previous) => mergeMessages(previous, [outgoing]));

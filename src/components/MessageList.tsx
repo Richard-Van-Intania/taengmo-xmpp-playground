@@ -167,14 +167,44 @@ export default function MessageList({
               </p>
             </div>
 
-            <span className="text-xs text-gray-400">
-              {message.timestamp.toLocaleString([], {
-                month: "short",
-                day: "numeric",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
-            </span>
+            <div className="flex items-center gap-1 text-xs text-gray-400">
+              <span>
+                {message.timestamp.toLocaleString([], {
+                  month: "short",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </span>
+
+              {message.isMine && message.deliveryStatus === "sent" && (
+                <span title="Sent" role="img" aria-label="Sent">
+                  ✓
+                </span>
+              )}
+
+              {message.isMine && message.deliveryStatus === "delivered" && (
+                <span
+                  title="Delivered"
+                  role="img"
+                  aria-label="Delivered"
+                  className="tracking-[-3px]"
+                >
+                  ✓✓
+                </span>
+              )}
+
+              {message.isMine && message.deliveryStatus === "read" && (
+                <span
+                  title="Read"
+                  role="img"
+                  aria-label="Read"
+                  className="tracking-[-3px] text-blue-500"
+                >
+                  ✓✓
+                </span>
+              )}
+            </div>
           </div>
         ))}
       </div>

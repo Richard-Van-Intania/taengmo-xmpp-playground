@@ -8,3 +8,4 @@ export * from "./mam";
 export * from "./message";
 export * from "./namespaces";
 export * from "./presence";
+export * from "./receipts";

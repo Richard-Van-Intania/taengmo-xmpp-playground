@@ -53,9 +53,17 @@ export function sendMessage(
   message.appendChild(body);
 
   if ((options.type ?? "chat") === "chat") {
+    // XEP-0085 — Chat State Notifications
+
     const active = document.createElementNS(NS.CHAT_STATES, "active");
 
     message.appendChild(active);
+
+    // XEP-0184 — Delivery Receipts
+
+    const request = document.createElementNS(NS.RECEIPTS, "request");
+
+    message.appendChild(request);
   }
 
   message.appendChild(originId);

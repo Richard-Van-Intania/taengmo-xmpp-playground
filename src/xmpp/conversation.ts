@@ -1,6 +1,8 @@
 import type { ArchivedMessage } from "./mam";
 import type { ChatMessage } from "./message";
 
+export type DeliveryStatus = "sent" | "delivered" | "read";
+
 export interface ConversationMessage {
   id: string;
   archiveId: string | null;
@@ -10,6 +12,7 @@ export interface ConversationMessage {
   body: string;
   timestamp: Date;
   isMine: boolean;
+  deliveryStatus: DeliveryStatus | null;
 }
 
 export function getBareJid(jid: string): string {
@@ -36,6 +39,7 @@ export function normalizeMessage(
 
   return {
     id: message.id ?? message.originId ?? archiveId ?? crypto.randomUUID(),
+
     archiveId,
     originId: message.originId,
     from,
@@ -43,6 +47,7 @@ export function normalizeMessage(
     body: message.body,
     timestamp,
     isMine: from === myBareJid,
+    deliveryStatus: null,
   };
 }
 
@@ -111,4 +116,29 @@ export function mergeMessages(
   }
 
   return messages.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+}
+
+export function markMessageDelivered(
+  messages: ConversationMessage[],
+  messageId: string,
+  senderJid: string,
+): ConversationMessage[] {
+  const sender = getBareJid(senderJid);
+
+  return messages.map((message) => {
+    if (
+      !message.isMine ||
+      message.id !== messageId ||
+      message.to !== sender ||
+      message.deliveryStatus === "read" ||
+      message.deliveryStatus === "delivered"
+    ) {
+      return message;
+    }
+
+    return {
+      ...message,
+      deliveryStatus: "delivered",
+    };
+  });
 }
