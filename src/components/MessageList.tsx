@@ -264,7 +264,7 @@ export default function MessageList({
   }
 
   return (
-    <div className="flex w-full max-w-lg flex-col gap-2">
+    <div className="flex w-full max-w-5xl flex-col gap-2">
       <div className="flex h-6 items-center justify-center text-sm text-gray-500">
         {loadingHistory ? (
           <span>Loading history...</span>

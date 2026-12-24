@@ -74,7 +74,7 @@ export default function MessageInput({ onSend, onChatState, disabled = false }: 
   }, []);
 
   return (
-    <form onSubmit={handleSubmit} className="flex w-full max-w-lg gap-2">
+    <form onSubmit={handleSubmit} className="flex w-full max-w-5xl gap-2">
       <input
         type="text"
         placeholder="Type a message..."

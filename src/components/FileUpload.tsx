@@ -126,7 +126,7 @@ export default function FileUpload({ service, disabled = false, onUpload }: File
   }
 
   return (
-    <div className="flex w-full max-w-lg flex-col gap-3">
+    <div className="flex w-full max-w-5xl flex-col gap-3">
       <input ref={inputRef} type="file" className="hidden" onChange={handleSelect} />
 
       <div className="flex items-center gap-3">

@@ -721,7 +721,7 @@ export default function Home() {
 
       {status === "online" && (
         <>
-          <div className="flex w-full max-w-lg items-center justify-between text-sm text-gray-500">
+          <div className="flex w-full max-w-5xl items-center justify-between text-sm text-gray-500">
             <span>{messages.length} messages</span>
 
             <span>{historyCursor && hasMoreHistory ? "More history available" : ""}</span>
@@ -747,14 +747,14 @@ export default function Home() {
         </>
       )}
 
-      <div aria-live="polite" className="min-h-5 w-full max-w-lg text-sm text-gray-500">
+      <div aria-live="polite" className="min-h-5 w-full max-w-5xl text-sm text-gray-500">
         {Array.from(typingUsers).map((from) => (
           <p key={from}>{from.split("@")[0]} is typing...</p>
         ))}
       </div>
 
       {replyTo && (
-        <div className="flex w-full max-w-lg items-center gap-3 rounded-lg border-l-4 border-blue-500 bg-blue-50 p-3 dark:bg-blue-950">
+        <div className="flex w-full max-w-5xl items-center gap-3 rounded-lg border-l-4 border-blue-500 bg-blue-50 p-3 dark:bg-blue-950">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-blue-600 dark:text-blue-300">Replying to {replyTo.isMine ? "yourself" : replyTo.from.split("@")[0]}</p>
 
