@@ -198,6 +198,38 @@ export default function Home() {
     };
   }, []);
 
+  async function testHistory() {
+    const client = clientRef.current;
+
+    if (!client?.isOnline) return;
+
+    try {
+      const result = await client.getHistory({
+        withJid: "bob@localhost",
+        max: 20,
+      });
+
+      console.log("MAM result:", result);
+
+      console.table(
+        result.messages.map((message) => ({
+          archiveId: message.archiveId,
+          from: message.from,
+          to: message.to,
+          body: message.body,
+          timestamp: message.timestamp,
+        })),
+      );
+
+      console.log("Total archived entries:", result.count);
+      console.log("First cursor:", result.first);
+      console.log("Last cursor:", result.last);
+      console.log("Complete:", result.complete);
+    } catch (error) {
+      console.error("MAM query failed:", error);
+    }
+  }
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -237,6 +269,15 @@ export default function Home() {
         onChatState={handleChatState}
         disabled={status !== "online"}
       />
+
+      <button
+        type="button"
+        onClick={testHistory}
+        disabled={status !== "online"}
+        className="cursor-pointer rounded-lg bg-purple-600 px-4 py-2 text-white disabled:opacity-50"
+      >
+        Load history
+      </button>
     </main>
   );
 }

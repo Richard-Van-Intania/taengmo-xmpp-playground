@@ -5,6 +5,7 @@ export interface IQRequest {
   to?: string;
   payload: Element;
   timeout?: number;
+  expectedFrom?: string;
 }
 
 interface PendingIQ {
@@ -12,6 +13,7 @@ interface PendingIQ {
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
   to?: string;
+  expectedFrom?: string;
 }
 
 export class IQManager {
@@ -26,7 +28,13 @@ export class IQManager {
     this.domain = domain;
   }
 
-  request({ type, to, payload, timeout = 10000 }: IQRequest): Promise<Element> {
+  request({
+    type,
+    to,
+    payload,
+    timeout = 10000,
+    expectedFrom,
+  }: IQRequest): Promise<Element> {
     return new Promise((resolve, reject) => {
       if (this.socket.readyState !== WebSocket.OPEN) {
         reject(new Error("WebSocket is not connected"));
@@ -59,6 +67,7 @@ export class IQManager {
         reject,
         timer,
         to,
+        expectedFrom,
       });
 
       try {
@@ -93,7 +102,11 @@ export class IQManager {
     }
 
     // Validate the expected sender.
-    if (pending.to) {
+    if (pending.expectedFrom) {
+      if (from !== null && from !== pending.expectedFrom) {
+        return false;
+      }
+    } else if (pending.to) {
       if (from !== pending.to) {
         return false;
       }

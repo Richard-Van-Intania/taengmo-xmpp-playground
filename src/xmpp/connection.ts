@@ -12,6 +12,7 @@ import {
   discoverItems,
 } from "./discovery";
 import { IQManager } from "./iq";
+import { MAMManager, type MAMQueryOptions, type MAMResult } from "./mam";
 import {
   type ChatMessage,
   parseMessage,
@@ -58,6 +59,8 @@ export class XMPPClient {
   private readonly lastChatStates = new Map<string, ChatState>();
 
   private readonly chatStatePeers = new Set<string>();
+
+  private mam: MAMManager | null = null;
 
   public onStatusChange?: (status: ConnectionStatus) => void;
 
@@ -158,6 +161,9 @@ export class XMPPClient {
 
       this.lastChatStates.clear();
       this.chatStatePeers.clear();
+
+      this.mam?.clear();
+      this.mam = null;
     };
   }
 
@@ -238,6 +244,12 @@ export class XMPPClient {
       case "message": {
         if (root.namespaceURI !== NS.CLIENT) break;
 
+        // Archived messages
+        if (this.mam?.handleMessage(root)) {
+          break;
+        }
+
+        // Chat state notifications
         const notification = parseChatState(root);
 
         if (notification) {
@@ -248,6 +260,7 @@ export class XMPPClient {
           this.onChatState?.(notification);
         }
 
+        // Live messages
         const message = parseMessage(root);
 
         this.onMessage?.(message);
@@ -311,6 +324,8 @@ export class XMPPClient {
     if (this.socket !== socket) return;
 
     this._jid = jid;
+
+    this.mam = new MAMManager(iq, jid);
 
     sendPresence(socket);
 
@@ -410,6 +425,9 @@ export class XMPPClient {
 
     this.lastChatStates.clear();
     this.chatStatePeers.clear();
+
+    this.mam?.clear();
+    this.mam = null;
   }
 
   public sendChatState(to: string, state: ChatState): void {
@@ -439,5 +457,13 @@ export class XMPPClient {
     this.lastChatStates.set(bareJid, state);
 
     console.log("Chat state sent:", state);
+  }
+
+  public async getHistory(options: MAMQueryOptions): Promise<MAMResult> {
+    if (!this.mam || !this.isOnline) {
+      throw new Error("XMPP client is offline");
+    }
+
+    return this.mam.query(options);
   }
 }
