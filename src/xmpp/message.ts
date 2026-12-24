@@ -34,6 +34,7 @@ export interface SendMessageOptions {
   reply?: ReplyTarget;
   replaceId?: string;
   noStore?: boolean;
+  attachmentUrl?: string;
 }
 
 export function sendMessage(socket: WebSocket, options: SendMessageOptions): string {
