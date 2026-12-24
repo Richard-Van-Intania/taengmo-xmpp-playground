@@ -37,7 +37,7 @@ export default function MessageAttachment({ url, isMine }: MessageAttachmentProp
   if (isImage(filename) && !imageError) {
     return (
       <a href={url} target="_blank" rel="noopener noreferrer" className="block">
-        <Image src={url} alt={filename} loading="lazy" referrerPolicy="no-referrer" onError={() => setImageError(true)} className="h-48 w-64 max-w-full cursor-pointer rounded-lg object-contain" height={192} width={256} />
+        <Image src={url} alt="Attachment" width={400} height={400} unoptimized className="h-auto max-w-full rounded-lg" onError={() => setImageError(true)} />
       </a>
     );
   }
