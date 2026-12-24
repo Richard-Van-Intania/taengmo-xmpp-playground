@@ -13,6 +13,7 @@ export interface ConversationMessage {
   timestamp: Date;
   isMine: boolean;
   deliveryStatus: DeliveryStatus | null;
+  markable: boolean;
 }
 
 export function getBareJid(jid: string): string {
@@ -48,6 +49,8 @@ export function normalizeMessage(
     timestamp,
     isMine: from === myBareJid,
     deliveryStatus: null,
+    markable:
+      message.markable && message.id !== null && !("archiveId" in message),
   };
 }
 
@@ -139,6 +142,44 @@ export function markMessageDelivered(
     return {
       ...message,
       deliveryStatus: "delivered",
+    };
+  });
+}
+
+export function markMessagesDisplayed(
+  messages: ConversationMessage[],
+  messageId: string,
+  senderJid: string,
+): ConversationMessage[] {
+  const sender = getBareJid(senderJid);
+
+  const targetIndex = messages.findIndex(
+    (message) =>
+      message.isMine && message.to === sender && message.id === messageId,
+  );
+
+  if (targetIndex === -1) {
+    return messages;
+  }
+
+  if (messages[targetIndex].deliveryStatus === "read") {
+    return messages;
+  }
+
+  return messages.map((message, index) => {
+    if (
+      index > targetIndex ||
+      !message.isMine ||
+      message.to !== sender ||
+      message.deliveryStatus === null ||
+      message.deliveryStatus === "read"
+    ) {
+      return message;
+    }
+
+    return {
+      ...message,
+      deliveryStatus: "read",
     };
   });
 }

@@ -1,8 +1,7 @@
 /** biome-ignore-all lint/correctness/useExhaustiveDependencies: <> */
 "use client";
 
-import { type UIEvent, useLayoutEffect, useRef } from "react";
-
+import { type UIEvent, useEffect, useLayoutEffect, useRef } from "react";
 import type { ConversationMessage } from "@/xmpp";
 
 interface MessageListProps {
@@ -10,6 +9,7 @@ interface MessageListProps {
   loadingHistory: boolean;
   hasMoreHistory: boolean;
   onLoadOlder: () => void;
+  onDisplayed: (messageId: string) => boolean;
 }
 
 interface ScrollAnchor {
@@ -30,6 +30,7 @@ export default function MessageList({
   loadingHistory,
   hasMoreHistory,
   onLoadOlder,
+  onDisplayed,
 }: MessageListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -38,6 +39,8 @@ export default function MessageList({
   const nearBottomRef = useRef(true);
 
   const initializedRef = useRef(false);
+
+  const lastDisplayedRef = useRef<string | null>(null);
 
   function rememberPosition(container: HTMLDivElement) {
     const distanceFromBottom =
@@ -116,6 +119,85 @@ export default function MessageList({
     rememberPosition(container);
   }, [messages]);
 
+  useEffect(() => {
+    const container = containerRef.current;
+
+    if (!container) return;
+
+    const visibleIds = new Set<string>();
+
+    function checkDisplayed() {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) {
+        return;
+      }
+
+      const previousIndex = messages.findIndex(
+        (message) => !message.isMine && message.id === lastDisplayedRef.current,
+      );
+
+      for (let index = messages.length - 1; index > previousIndex; index--) {
+        const message = messages[index];
+
+        if (
+          message.isMine ||
+          !message.markable ||
+          !visibleIds.has(message.id)
+        ) {
+          continue;
+        }
+
+        if (onDisplayed(message.id)) {
+          lastDisplayedRef.current = message.id;
+        }
+
+        break;
+      }
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const element = entry.target as HTMLElement;
+
+          const id = element.dataset.displayId;
+
+          if (!id) continue;
+
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+            visibleIds.add(id);
+          } else {
+            visibleIds.delete(id);
+          }
+        }
+
+        checkDisplayed();
+      },
+      {
+        root: null,
+        threshold: [0, 0.5],
+      },
+    );
+
+    const elements =
+      container.querySelectorAll<HTMLElement>("[data-display-id]");
+
+    elements.forEach((element) => {
+      observer.observe(element);
+    });
+
+    window.addEventListener("focus", checkDisplayed);
+
+    document.addEventListener("visibilitychange", checkDisplayed);
+
+    return () => {
+      observer.disconnect();
+
+      window.removeEventListener("focus", checkDisplayed);
+
+      document.removeEventListener("visibilitychange", checkDisplayed);
+    };
+  }, [messages, onDisplayed]);
+
   return (
     <div className="flex w-full max-w-lg flex-col gap-2">
       <div className="flex h-6 items-center justify-center text-sm text-gray-500">
@@ -147,6 +229,9 @@ export default function MessageList({
           <div
             key={getMessageKey(message)}
             data-message-key={getMessageKey(message)}
+            data-display-id={
+              !message.isMine && message.markable ? message.id : undefined
+            }
             className={`flex shrink-0 flex-col gap-1 ${
               message.isMine ? "items-end" : "items-start"
             }`}
@@ -196,9 +281,9 @@ export default function MessageList({
 
               {message.isMine && message.deliveryStatus === "read" && (
                 <span
-                  title="Read"
+                  title="Displayed"
                   role="img"
-                  aria-label="Read"
+                  aria-label="Displayed"
                   className="tracking-[-3px] text-blue-500"
                 >
                   ✓✓

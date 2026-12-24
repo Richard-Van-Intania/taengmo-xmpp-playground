@@ -12,6 +12,7 @@ import {
   type ConversationMessage,
   getBareJid,
   markMessageDelivered,
+  markMessagesDisplayed,
   mergeMessages,
   NS,
   normalizeMessage,
@@ -60,6 +61,7 @@ export default function Home() {
       username,
       password,
       sendReceipts: true,
+      sendDisplayedMarkers: true,
     });
 
     clientRef.current = client;
@@ -141,6 +143,20 @@ export default function Home() {
 
       setMessages((previous) =>
         markMessageDelivered(previous, receipt.id, receipt.from),
+      );
+    };
+
+    client.onDisplayed = (marker) => {
+      if (clientRef.current !== client) return;
+
+      if (getBareJid(marker.from) !== recipient) {
+        return;
+      }
+
+      console.log("Displayed marker:", marker);
+
+      setMessages((previous) =>
+        markMessagesDisplayed(previous, marker.id, marker.from),
       );
     };
 
@@ -227,6 +243,7 @@ export default function Home() {
       timestamp: new Date(),
       isMine: true,
       deliveryStatus: "sent",
+      markable: true,
     };
 
     setMessages((previous) => mergeMessages(previous, [outgoing]));
@@ -334,6 +351,22 @@ export default function Home() {
     setLoadingHistory(false);
   }
 
+  function handleDisplayed(messageId: string): boolean {
+    const client = clientRef.current;
+
+    if (!client?.isOnline || !recipient) {
+      return false;
+    }
+
+    const sent = client.markDisplayed(recipient, messageId);
+
+    if (sent) {
+      console.log("Displayed marker sent:", messageId);
+    }
+
+    return sent;
+  }
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -374,6 +407,7 @@ export default function Home() {
             loadingHistory={loadingHistory}
             hasMoreHistory={hasMoreHistory}
             onLoadOlder={loadOlderMessages}
+            onDisplayed={handleDisplayed}
           />
         </>
       )}
