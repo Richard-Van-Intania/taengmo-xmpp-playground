@@ -1,18 +1,8 @@
 /** biome-ignore-all lint/correctness/useExhaustiveDependencies: <> */
 "use client";
 
-import {
-  type UIEvent,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-} from "react";
-import {
-  type ConversationMessage,
-  getBareJid,
-  type ReactionState,
-} from "@/xmpp";
+import { type UIEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { type ConversationMessage, getBareJid, type ReactionState } from "@/xmpp";
 import MessageEditor from "./MessageEditor";
 import MessageReactions from "./MessageReactions";
 
@@ -46,11 +36,7 @@ interface ScrollAnchor {
 }
 
 function getMessageKey(message: ConversationMessage) {
-  return JSON.stringify([
-    message.from,
-    message.originId ?? message.id,
-    message.archiveId,
-  ]);
+  return JSON.stringify([message.from, message.originId ?? message.id, message.archiveId]);
 }
 
 export default function MessageList({
@@ -94,9 +80,7 @@ export default function MessageList({
     return index;
   }, [messages]);
 
-  function getOriginalMessage(
-    message: ConversationMessage,
-  ): ConversationMessage | undefined {
+  function getOriginalMessage(message: ConversationMessage): ConversationMessage | undefined {
     const reply = message.reply;
 
     if (!reply?.to) return undefined;
@@ -120,15 +104,13 @@ export default function MessageList({
   }
 
   function rememberPosition(container: HTMLDivElement) {
-    const distanceFromBottom =
-      container.scrollHeight - container.scrollTop - container.clientHeight;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
 
     nearBottomRef.current = distanceFromBottom < 80;
 
     const containerTop = container.getBoundingClientRect().top;
 
-    const elements =
-      container.querySelectorAll<HTMLElement>("[data-message-key]");
+    const elements = container.querySelectorAll<HTMLElement>("[data-message-key]");
 
     anchorRef.current = null;
 
@@ -176,18 +158,12 @@ export default function MessageList({
     } else if (anchorRef.current) {
       const anchor = anchorRef.current;
 
-      const elements = Array.from(
-        container.querySelectorAll<HTMLElement>("[data-message-key]"),
-      );
+      const elements = Array.from(container.querySelectorAll<HTMLElement>("[data-message-key]"));
 
-      const element = elements.find(
-        (item) => item.dataset.messageKey === anchor.key,
-      );
+      const element = elements.find((item) => item.dataset.messageKey === anchor.key);
 
       if (element) {
-        const newOffset =
-          element.getBoundingClientRect().top -
-          container.getBoundingClientRect().top;
+        const newOffset = element.getBoundingClientRect().top - container.getBoundingClientRect().top;
 
         container.scrollTop += newOffset - anchor.offset;
       }
@@ -208,18 +184,12 @@ export default function MessageList({
         return;
       }
 
-      const previousIndex = messages.findIndex(
-        (message) => !message.isMine && message.id === lastDisplayedRef.current,
-      );
+      const previousIndex = messages.findIndex((message) => !message.isMine && message.id === lastDisplayedRef.current);
 
       for (let index = messages.length - 1; index > previousIndex; index--) {
         const message = messages[index];
 
-        if (
-          message.isMine ||
-          !message.markable ||
-          !visibleIds.has(message.id)
-        ) {
+        if (message.isMine || !message.markable || !visibleIds.has(message.id)) {
           continue;
         }
 
@@ -255,8 +225,7 @@ export default function MessageList({
       },
     );
 
-    const elements =
-      container.querySelectorAll<HTMLElement>("[data-display-id]");
+    const elements = container.querySelectorAll<HTMLElement>("[data-display-id]");
 
     elements.forEach((element) => {
       observer.observe(element);
@@ -280,31 +249,13 @@ export default function MessageList({
 
     const original = getOriginalMessage(message);
 
-    const author = original
-      ? original.isMine
-        ? "You"
-        : original.from.split("@")[0]
-      : "Quoted message";
+    const author = original ? (original.isMine ? "You" : original.from.split("@")[0]) : "Quoted message";
 
     const text = original?.body ?? getFallbackText(message);
 
     return (
-      <div
-        className={`mb-2 rounded-lg border-l-4 px-3 py-2 ${
-          message.isMine
-            ? "border-blue-200 bg-blue-800/50"
-            : "border-blue-500 bg-black/5 dark:bg-white/10"
-        }`}
-      >
-        <p
-          className={`mb-1 text-xs font-semibold ${
-            message.isMine
-              ? "text-blue-100"
-              : "text-blue-600 dark:text-blue-400"
-          }`}
-        >
-          ↪ {author}
-        </p>
+      <div className={`mb-2 rounded-lg border-l-4 px-3 py-2 ${message.isMine ? "border-blue-200 bg-blue-800/50" : "border-blue-500 bg-black/5 dark:bg-white/10"}`}>
+        <p className={`mb-1 text-xs font-semibold ${message.isMine ? "text-blue-100" : "text-blue-600 dark:text-blue-400"}`}>↪ {author}</p>
 
         <p className="line-clamp-2 wrap-anywhere text-sm opacity-80">{text}</p>
       </div>
@@ -317,11 +268,7 @@ export default function MessageList({
         {loadingHistory ? (
           <span>Loading history...</span>
         ) : hasMoreHistory ? (
-          <button
-            type="button"
-            onClick={onLoadOlder}
-            className="cursor-pointer text-blue-500 hover:underline"
-          >
+          <button type="button" onClick={onLoadOlder} className="cursor-pointer text-blue-500 hover:underline">
             Load older messages
           </button>
         ) : (
@@ -329,77 +276,35 @@ export default function MessageList({
         )}
       </div>
 
-      <div
-        ref={containerRef}
-        onScroll={handleScroll}
-        className="flex h-96 flex-col gap-3 overflow-y-auto rounded-xl border border-gray-200 p-4 [overflow-anchor:none] dark:border-neutral-700"
-      >
-        {!loadingHistory && messages.length === 0 && (
-          <p className="m-auto text-sm text-gray-400">No messages yet</p>
-        )}
+      <div ref={containerRef} onScroll={handleScroll} className="flex h-96 flex-col gap-3 overflow-y-auto rounded-xl border border-gray-200 p-4 [overflow-anchor:none] dark:border-neutral-700">
+        {!loadingHistory && messages.length === 0 && <p className="m-auto text-sm text-gray-400">No messages yet</p>}
 
         {messages.map((message) => (
           <div
             key={getMessageKey(message)}
             data-message-key={getMessageKey(message)}
-            data-display-id={
-              !message.isMine && message.markable ? message.id : undefined
-            }
-            className={`flex shrink-0 flex-col gap-1 ${
-              message.isMine ? "items-end" : "items-start"
-            }`}
+            data-display-id={!message.isMine && message.markable ? message.id : undefined}
+            className={`flex shrink-0 flex-col gap-1 ${message.isMine ? "items-end" : "items-start"}`}
           >
-            <span className="text-xs text-gray-500">
-              {message.isMine ? "You" : message.from.split("/")[0]}
-            </span>
+            <span className="text-xs text-gray-500">{message.isMine ? "You" : message.from.split("/")[0]}</span>
 
-            <div
-              className={`max-w-[80%] rounded-2xl px-4 py-2 ${
-                message.isMine
-                  ? "rounded-br-sm bg-blue-600 text-white"
-                  : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"
-              }`}
-            >
-              {message.isMine &&
-              message.protocolId !== null &&
-              editingId === message.protocolId ? (
-                <MessageEditor
-                  key={message.protocolId}
-                  initialBody={message.body}
-                  onSave={(body) => onSaveEdit(message, body)}
-                  onCancel={onCancelEdit}
-                />
+            <div className={`max-w-[80%] rounded-2xl px-4 py-2 ${message.isMine ? "rounded-br-sm bg-blue-600 text-white" : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"}`}>
+              {message.isMine && message.protocolId !== null && editingId === message.protocolId ? (
+                <MessageEditor key={message.protocolId} initialBody={message.body} onSave={(body) => onSaveEdit(message, body)} onCancel={onCancelEdit} />
               ) : (
-                <div
-                  className={`max-w-[80%] rounded-2xl px-4 py-2 ${
-                    message.isMine
-                      ? "rounded-br-sm bg-blue-600 text-white"
-                      : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"
-                  }`}
-                >
+                <div className={`max-w-[80%] rounded-2xl px-4 py-2 ${message.isMine ? "rounded-br-sm bg-blue-600 text-white" : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"}`}>
                   {renderReply(message)}
 
-                  <p className="wrap-anywhere whitespace-pre-wrap">
-                    {message.body}
-                  </p>
+                  <p className="wrap-anywhere whitespace-pre-wrap">{message.body}</p>
                 </div>
               )}
             </div>
 
-            {message.replyTargetId && (
-              <MessageReactions
-                myJid={myJid}
-                users={reactions.get(message.replyTargetId)}
-                onReact={(emoji) => onReact(message, emoji)}
-              />
-            )}
+            {message.replyTargetId && <MessageReactions myJid={myJid} users={reactions.get(message.replyTargetId)} onReact={(emoji) => onReact(message, emoji)} />}
 
             <div className="flex items-center gap-1 text-xs text-gray-400">
               {message.editedAt && (
-                <span
-                  title={`Edited ${message.editedAt.toLocaleString()}`}
-                  className="italic text-gray-400"
-                >
+                <span title={`Edited ${message.editedAt.toLocaleString()}`} className="italic text-gray-400">
                   edited
                 </span>
               )}
@@ -420,48 +325,26 @@ export default function MessageList({
               )}
 
               {message.isMine && message.deliveryStatus === "delivered" && (
-                <span
-                  title="Delivered"
-                  role="img"
-                  aria-label="Delivered"
-                  className="tracking-[-3px]"
-                >
+                <span title="Delivered" role="img" aria-label="Delivered" className="tracking-[-3px]">
                   ✓✓
                 </span>
               )}
 
               {message.isMine && message.deliveryStatus === "read" && (
-                <span
-                  title="Displayed"
-                  role="img"
-                  aria-label="Displayed"
-                  className="tracking-[-3px] text-blue-500"
-                >
+                <span title="Displayed" role="img" aria-label="Displayed" className="tracking-[-3px] text-blue-500">
                   ✓✓
                 </span>
               )}
 
-              <button
-                type="button"
-                onClick={() => onReply(message)}
-                disabled={!message.replyTargetId}
-                className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500 disabled:opacity-40"
-              >
+              <button type="button" onClick={() => onReply(message)} disabled={!message.replyTargetId} className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500 disabled:opacity-40">
                 ↩ Reply
               </button>
 
-              {message.isMine &&
-                message.protocolId !== null &&
-                message.protocolId === editableMessageId &&
-                editingId === null && (
-                  <button
-                    type="button"
-                    onClick={() => onEdit(message)}
-                    className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500"
-                  >
-                    Edit
-                  </button>
-                )}
+              {message.isMine && message.protocolId !== null && message.protocolId === editableMessageId && editingId === null && (
+                <button type="button" onClick={() => onEdit(message)} className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500">
+                  Edit
+                </button>
+              )}
             </div>
           </div>
         ))}

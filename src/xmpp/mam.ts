@@ -57,11 +57,7 @@ export class MAMManager {
     return field;
   }
 
-  async query({
-    withJid,
-    max = 20,
-    before = "",
-  }: MAMQueryOptions): Promise<MAMResult> {
+  async query({ withJid, max = 20, before = "" }: MAMQueryOptions): Promise<MAMResult> {
     if (!Number.isSafeInteger(max) || max < 1) {
       throw new Error("Invalid MAM page size");
     }
@@ -118,10 +114,7 @@ export class MAMManager {
         timeout: 15000,
       });
 
-      const fin = Array.from(response.children).find(
-        (element) =>
-          element.namespaceURI === NS.MAM && element.localName === "fin",
-      );
+      const fin = Array.from(response.children).find((element) => element.namespaceURI === NS.MAM && element.localName === "fin");
 
       if (!fin) {
         throw new Error("Invalid MAM response");
@@ -130,9 +123,7 @@ export class MAMManager {
       const rsm = fin.getElementsByTagNameNS(NS.RSM, "set")[0];
 
       const getValue = (name: string): string | null => {
-        return (
-          rsm?.getElementsByTagNameNS(NS.RSM, name)[0]?.textContent ?? null
-        );
+        return rsm?.getElementsByTagNameNS(NS.RSM, name)[0]?.textContent ?? null;
       };
 
       const count = getValue("count");
@@ -152,10 +143,7 @@ export class MAMManager {
   }
 
   handleMessage(root: Element): boolean {
-    const result = Array.from(root.children).find(
-      (element) =>
-        element.namespaceURI === NS.MAM && element.localName === "result",
-    );
+    const result = Array.from(root.children).find((element) => element.namespaceURI === NS.MAM && element.localName === "result");
 
     if (!result) return false;
 
@@ -175,25 +163,15 @@ export class MAMManager {
 
     if (!pending) return true;
 
-    const forwarded = Array.from(result.children).find(
-      (element) =>
-        element.namespaceURI === NS.FORWARD &&
-        element.localName === "forwarded",
-    );
+    const forwarded = Array.from(result.children).find((element) => element.namespaceURI === NS.FORWARD && element.localName === "forwarded");
 
     if (!forwarded) return true;
 
     const children = Array.from(forwarded.children);
 
-    const delay = children.find(
-      (element) =>
-        element.namespaceURI === NS.DELAY && element.localName === "delay",
-    );
+    const delay = children.find((element) => element.namespaceURI === NS.DELAY && element.localName === "delay");
 
-    const message = children.find(
-      (element) =>
-        element.namespaceURI === NS.CLIENT && element.localName === "message",
-    );
+    const message = children.find((element) => element.namespaceURI === NS.CLIENT && element.localName === "message");
 
     const stamp = delay?.getAttribute("stamp");
 
@@ -208,9 +186,7 @@ export class MAMManager {
     const sender = parsed.from?.split("/")[0];
     const recipient = parsed.to?.split("/")[0];
 
-    const matchesConversation =
-      (sender === this.bareJid && recipient === pending.withJid) ||
-      (sender === pending.withJid && recipient === this.bareJid);
+    const matchesConversation = (sender === this.bareJid && recipient === pending.withJid) || (sender === pending.withJid && recipient === this.bareJid);
 
     if (!matchesConversation) return true;
 

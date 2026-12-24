@@ -1,55 +1,17 @@
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
-import {
-  type ChatState,
-  type ChatStateNotification,
-  parseChatState,
-  sendChatState,
-} from "./chat-state";
+import { type ChatState, type ChatStateNotification, parseChatState, sendChatState } from "./chat-state";
 import type { MessageCorrection } from "./correction";
-import {
-  type DiscoInfo,
-  type DiscoItem,
-  discoverInfo,
-  discoverItems,
-} from "./discovery";
+import { type DiscoInfo, type DiscoItem, discoverInfo, discoverItems } from "./discovery";
 import { IQManager } from "./iq";
 import { MAMManager, type MAMQueryOptions, type MAMResult } from "./mam";
-import {
-  type DisplayedMarker,
-  parseDisplayedMarker,
-  sendDisplayedMarker,
-} from "./markers";
-import {
-  type ChatMessage,
-  parseMessage,
-  type SendMessageOptions,
-  sendMessage,
-} from "./message";
+import { type DisplayedMarker, parseDisplayedMarker, sendDisplayedMarker } from "./markers";
+import { type ChatMessage, parseMessage, type SendMessageOptions, sendMessage } from "./message";
 import { NS } from "./namespaces";
-import {
-  type Presence,
-  type PresenceOptions,
-  parsePresence,
-  sendPresence,
-  sendUnavailablePresence,
-} from "./presence";
+import { type Presence, type PresenceOptions, parsePresence, sendPresence, sendUnavailablePresence } from "./presence";
 import { type ReactionUpdate, sendReactions } from "./reactions";
-import {
-  type DeliveryReceipt,
-  parseReceipt,
-  requestsReceipt,
-  sendReceipt,
-} from "./receipts";
+import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
 
-export type ConnectionStatus =
-  | "disconnected"
-  | "connecting"
-  | "connected"
-  | "authenticating"
-  | "authenticated"
-  | "binding"
-  | "online"
-  | "error";
+export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "online" | "error";
 
 export interface XMPPClientOptions {
   url: string;
@@ -199,11 +161,7 @@ export class XMPPClient {
     socket.send(new XMLSerializer().serializeToString(open));
   }
 
-  private async handleStanza(
-    data: string,
-    socket: WebSocket,
-    iq: IQManager,
-  ): Promise<void> {
+  private async handleStanza(data: string, socket: WebSocket, iq: IQManager): Promise<void> {
     const parser = new DOMParser();
 
     const xml = parser.parseFromString(data, "application/xml");
@@ -234,10 +192,7 @@ export class XMPPClient {
       }
 
       case "success": {
-        if (
-          root.namespaceURI !== NS.SASL ||
-          this._status !== "authenticating"
-        ) {
+        if (root.namespaceURI !== NS.SASL || this._status !== "authenticating") {
           break;
         }
 
@@ -309,11 +264,7 @@ export class XMPPClient {
         // XEP-0444 — Message reactions
 
         if (message.type === "chat" && message.reaction && message.from) {
-          const delay = Array.from(root.children).find(
-            (element) =>
-              element.namespaceURI === NS.DELAY &&
-              element.localName === "delay",
-          );
+          const delay = Array.from(root.children).find((element) => element.namespaceURI === NS.DELAY && element.localName === "delay");
 
           const stamp = delay?.getAttribute("stamp");
 
@@ -336,30 +287,14 @@ export class XMPPClient {
 
         // XEP-0184 — Automatically acknowledge delivery
 
-        if (
-          this.options.sendReceipts === true &&
-          !receipt &&
-          message.type === "chat" &&
-          message.body !== null &&
-          message.id &&
-          message.from &&
-          requestsReceipt(root)
-        ) {
+        if (this.options.sendReceipts === true && !receipt && message.type === "chat" && message.body !== null && message.id && message.from && requestsReceipt(root)) {
           sendReceipt(socket, message.from, message.id);
         }
 
         // XEP-0308 — Last Message Correction
 
-        if (
-          message.type === "chat" &&
-          message.replaceId &&
-          message.id &&
-          message.from &&
-          message.body !== null
-        ) {
-          const timestamp = message.delayStamp
-            ? new Date(message.delayStamp)
-            : new Date();
+        if (message.type === "chat" && message.replaceId && message.id && message.from && message.body !== null) {
+          const timestamp = message.delayStamp ? new Date(message.delayStamp) : new Date();
 
           if (Number.isNaN(timestamp.getTime())) {
             break;
@@ -403,11 +338,7 @@ export class XMPPClient {
     }
   }
 
-  private async handleFeatures(
-    root: Element,
-    socket: WebSocket,
-    iq: IQManager,
-  ): Promise<void> {
+  private async handleFeatures(root: Element, socket: WebSocket, iq: IQManager): Promise<void> {
     if (this._status === "connected") {
       const mechanisms = getAuthMechanisms(root);
 
@@ -581,11 +512,7 @@ export class XMPPClient {
   }
 
   public markDisplayed(to: string, messageId: string): boolean {
-    if (
-      !this.socket ||
-      !this.isOnline ||
-      this.options.sendDisplayedMarkers !== true
-    ) {
+    if (!this.socket || !this.isOnline || this.options.sendDisplayedMarkers !== true) {
       return false;
     }
 
@@ -594,12 +521,7 @@ export class XMPPClient {
     return true;
   }
 
-  public sendReactions(
-    to: string,
-    messageId: string,
-    emojis: string[],
-    store = true,
-  ): string {
+  public sendReactions(to: string, messageId: string, emojis: string[], store = true): string {
     if (!this.socket || !this.isOnline) {
       throw new Error("XMPP client is offline");
     }

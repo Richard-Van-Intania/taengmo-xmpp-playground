@@ -14,11 +14,7 @@ export interface ReactionUpdate extends MessageReaction {
 export type ReactionState = Map<string, Map<string, ReactionUpdate>>;
 
 export function parseReactions(root: Element): MessageReaction | null {
-  const containers = Array.from(root.children).filter(
-    (element) =>
-      element.namespaceURI === NS.REACTIONS &&
-      element.localName === "reactions",
-  );
+  const containers = Array.from(root.children).filter((element) => element.namespaceURI === NS.REACTIONS && element.localName === "reactions");
 
   if (containers.length !== 1) return null;
 
@@ -31,10 +27,7 @@ export function parseReactions(root: Element): MessageReaction | null {
   const emojis = new Set<string>();
 
   for (const element of Array.from(reactions.children)) {
-    if (
-      element.namespaceURI !== NS.REACTIONS ||
-      element.localName !== "reaction"
-    ) {
+    if (element.namespaceURI !== NS.REACTIONS || element.localName !== "reaction") {
       continue;
     }
 
@@ -51,13 +44,7 @@ export function parseReactions(root: Element): MessageReaction | null {
   };
 }
 
-export function sendReactions(
-  socket: WebSocket,
-  to: string,
-  messageId: string,
-  emojis: string[],
-  store = true,
-): string {
+export function sendReactions(socket: WebSocket, to: string, messageId: string, emojis: string[], store = true): string {
   if (socket.readyState !== WebSocket.OPEN) {
     throw new Error("WebSocket is not connected");
   }
@@ -101,10 +88,7 @@ export function sendReactions(
   return id;
 }
 
-export function applyReaction(
-  previous: ReactionState,
-  update: ReactionUpdate,
-): ReactionState {
+export function applyReaction(previous: ReactionState, update: ReactionUpdate): ReactionState {
   const sender = update.from.split("/")[0];
 
   const existing = previous.get(update.messageId)?.get(sender);
@@ -133,11 +117,7 @@ export function applyReaction(
   return next;
 }
 
-export function getUserReactions(
-  reactions: ReactionState,
-  messageId: string,
-  jid: string,
-): string[] {
+export function getUserReactions(reactions: ReactionState, messageId: string, jid: string): string[] {
   const bareJid = jid.split("/")[0];
 
   return reactions.get(messageId)?.get(bareJid)?.emojis ?? [];
@@ -151,9 +131,7 @@ export function toggleEmoji(emojis: string[], emoji: string): string[] {
   return [...emojis, emoji];
 }
 
-export function countReactions(
-  users?: Map<string, ReactionUpdate>,
-): Map<string, number> {
+export function countReactions(users?: Map<string, ReactionUpdate>): Map<string, number> {
   const counts = new Map<string, number>();
 
   if (!users) return counts;

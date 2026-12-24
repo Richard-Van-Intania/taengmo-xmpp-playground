@@ -10,11 +10,7 @@ interface MessageInputProps {
   disabled?: boolean;
 }
 
-export default function MessageInput({
-  onSend,
-  onChatState,
-  disabled = false,
-}: MessageInputProps) {
+export default function MessageInput({ onSend, onChatState, disabled = false }: MessageInputProps) {
   const [message, setMessage] = useState("");
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -90,11 +86,7 @@ export default function MessageInput({
         className="min-w-0 flex-1 rounded-lg border border-gray-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500 dark:border-neutral-700"
       />
 
-      <button
-        type="submit"
-        disabled={disabled || !message.trim()}
-        className="cursor-pointer rounded-lg bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-      >
+      <button type="submit" disabled={disabled || !message.trim()} className="cursor-pointer rounded-lg bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
         Send
       </button>
     </form>

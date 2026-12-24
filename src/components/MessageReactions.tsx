@@ -12,11 +12,7 @@ interface MessageReactionsProps {
   onReact: (emoji: string) => void;
 }
 
-export default function MessageReactions({
-  users,
-  myJid,
-  onReact,
-}: MessageReactionsProps) {
+export default function MessageReactions({ users, myJid, onReact }: MessageReactionsProps) {
   const [open, setOpen] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -29,10 +25,7 @@ export default function MessageReactions({
     if (!open) return;
 
     function handleOutsideClick(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !containerRef.current?.contains(event.target)
-      ) {
+      if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
         setOpen(false);
       }
     }
@@ -79,9 +72,7 @@ export default function MessageReactions({
               aria-pressed={selected}
               onClick={() => handleSelect(emoji)}
               className={`flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-sm transition-colors ${
-                selected
-                  ? "border-blue-400 bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
-                  : "border-gray-200 bg-gray-50 dark:border-neutral-700 dark:bg-neutral-800"
+                selected ? "border-blue-400 bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300" : "border-gray-200 bg-gray-50 dark:border-neutral-700 dark:bg-neutral-800"
               }`}
             >
               <span>{emoji}</span>
@@ -111,11 +102,7 @@ export default function MessageReactions({
               aria-label={`React with ${emoji}`}
               aria-pressed={myReactions.includes(emoji)}
               onClick={() => handleSelect(emoji)}
-              className={`cursor-pointer rounded-lg p-1.5 text-xl transition-transform hover:scale-125 ${
-                myReactions.includes(emoji)
-                  ? "bg-blue-100 dark:bg-blue-900"
-                  : "hover:bg-gray-100 dark:hover:bg-neutral-800"
-              }`}
+              className={`cursor-pointer rounded-lg p-1.5 text-xl transition-transform hover:scale-125 ${myReactions.includes(emoji) ? "bg-blue-100 dark:bg-blue-900" : "hover:bg-gray-100 dark:hover:bg-neutral-800"}`}
             >
               {emoji}
             </button>

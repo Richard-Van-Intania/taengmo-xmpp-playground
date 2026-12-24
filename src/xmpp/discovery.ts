@@ -18,11 +18,7 @@ export interface DiscoInfo {
   features: Set<string>;
 }
 
-export async function discoverInfo(
-  iq: IQManager,
-  to: string,
-  node?: string,
-): Promise<DiscoInfo> {
+export async function discoverInfo(iq: IQManager, to: string, node?: string): Promise<DiscoInfo> {
   const query = document.createElementNS(NS.DISCO_INFO, "query");
 
   if (node !== undefined) {
@@ -84,11 +80,7 @@ export async function discoverInfo(
   };
 }
 
-export async function discoverItems(
-  iq: IQManager,
-  to: string,
-  node?: string,
-): Promise<DiscoItem[]> {
+export async function discoverItems(iq: IQManager, to: string, node?: string): Promise<DiscoItem[]> {
   const query = document.createElementNS(NS.DISCO_ITEMS, "query");
 
   if (node !== undefined) {
@@ -110,10 +102,7 @@ export async function discoverItems(
   const items: DiscoItem[] = [];
 
   for (const element of Array.from(result.children)) {
-    if (
-      element.namespaceURI !== NS.DISCO_ITEMS ||
-      element.localName !== "item"
-    ) {
+    if (element.namespaceURI !== NS.DISCO_ITEMS || element.localName !== "item") {
       continue;
     }
 

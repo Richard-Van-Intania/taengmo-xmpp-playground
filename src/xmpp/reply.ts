@@ -26,11 +26,7 @@ export function createReplyFallback(target: ReplyTarget): string {
   return `> ${target.to} wrote:\n${quotedBody}\n`;
 }
 
-export function appendReply(
-  message: Element,
-  target: ReplyTarget,
-  fallbackText: string,
-): void {
+export function appendReply(message: Element, target: ReplyTarget, fallbackText: string): void {
   // XEP-0461
 
   const reply = document.createElementNS(NS.REPLY, "reply");
@@ -60,10 +56,7 @@ export function appendReply(
 export function parseReply(root: Element, body: string | null): ParsedReply {
   const children = Array.from(root.children);
 
-  const reply = children.find(
-    (element) =>
-      element.namespaceURI === NS.REPLY && element.localName === "reply",
-  );
+  const reply = children.find((element) => element.namespaceURI === NS.REPLY && element.localName === "reply");
 
   const id = reply?.getAttribute("id");
 
@@ -76,21 +69,13 @@ export function parseReply(root: Element, body: string | null): ParsedReply {
 
   const to = reply.getAttribute("to");
 
-  const fallback = children.find(
-    (element) =>
-      element.namespaceURI === NS.FALLBACK &&
-      element.localName === "fallback" &&
-      element.getAttribute("for") === NS.REPLY,
-  );
+  const fallback = children.find((element) => element.namespaceURI === NS.FALLBACK && element.localName === "fallback" && element.getAttribute("for") === NS.REPLY);
 
   let fallbackText: string | null = null;
   let actualBody = body;
 
   if (fallback && body !== null) {
-    const range = Array.from(fallback.children).find(
-      (element) =>
-        element.namespaceURI === NS.FALLBACK && element.localName === "body",
-    );
+    const range = Array.from(fallback.children).find((element) => element.namespaceURI === NS.FALLBACK && element.localName === "body");
 
     const characters = Array.from(body);
 
@@ -101,22 +86,14 @@ export function parseReply(root: Element, body: string | null): ParsedReply {
       if (startValue == null && endValue == null) {
         fallbackText = body;
         actualBody = "";
-      } else if (
-        startValue != null &&
-        endValue != null &&
-        /^\d+$/.test(startValue) &&
-        /^\d+$/.test(endValue)
-      ) {
+      } else if (startValue != null && endValue != null && /^\d+$/.test(startValue) && /^\d+$/.test(endValue)) {
         const start = Number(startValue);
         const end = Number(endValue);
 
         if (start >= 0 && end >= start && end <= characters.length) {
           fallbackText = characters.slice(start, end).join("");
 
-          actualBody = [
-            ...characters.slice(0, start),
-            ...characters.slice(end),
-          ].join("");
+          actualBody = [...characters.slice(0, start), ...characters.slice(end)].join("");
         }
       }
     }

@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import ConnectDialog, {
-  type ConnectCredentials,
-} from "@/components/ConnectDialog";
+import ConnectDialog, { type ConnectCredentials } from "@/components/ConnectDialog";
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import {
@@ -59,9 +57,7 @@ export default function Home() {
   const historyCursorRef = useRef<string | null>(null);
   const hasMoreHistoryRef = useRef(true);
 
-  const [corrections, setCorrections] = useState<CorrectionState>(
-    () => new Map(),
-  );
+  const [corrections, setCorrections] = useState<CorrectionState>(() => new Map());
 
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -178,9 +174,7 @@ export default function Home() {
 
       console.log("Delivery receipt:", receipt);
 
-      setMessages((previous) =>
-        markMessageDelivered(previous, receipt.id, receipt.from),
-      );
+      setMessages((previous) => markMessageDelivered(previous, receipt.id, receipt.from));
     };
 
     client.onDisplayed = (marker) => {
@@ -192,9 +186,7 @@ export default function Home() {
 
       console.log("Displayed marker:", marker);
 
-      setMessages((previous) =>
-        markMessagesDisplayed(previous, marker.id, marker.from),
-      );
+      setMessages((previous) => markMessagesDisplayed(previous, marker.id, marker.from));
     };
 
     client.onReaction = (reaction) => {
@@ -226,10 +218,7 @@ export default function Home() {
 
   async function discoverServices(client: XMPPClient) {
     try {
-      const [info, items] = await Promise.all([
-        client.discoverInfo("localhost"),
-        client.discoverItems("localhost"),
-      ]);
+      const [info, items] = await Promise.all([client.discoverInfo("localhost"), client.discoverItems("localhost")]);
 
       console.log("Server identities:", info.identities);
       console.log("Server features:", info.features);
@@ -354,11 +343,7 @@ export default function Home() {
     };
   }, []);
 
-  async function loadHistory(
-    client: XMPPClient,
-    recipient: string,
-    before?: string,
-  ) {
+  async function loadHistory(client: XMPPClient, recipient: string, before?: string) {
     if (!client.isOnline || !client.jid) return;
     if (historyLoadingRef.current) return;
     if (before && !hasMoreHistoryRef.current) return;
@@ -384,13 +369,7 @@ export default function Home() {
       const archivedCorrections: MessageCorrection[] = [];
 
       for (const archived of result.messages) {
-        if (
-          archived.type !== "chat" ||
-          !archived.replaceId ||
-          !archived.id ||
-          !archived.from ||
-          archived.body === null
-        ) {
+        if (archived.type !== "chat" || !archived.replaceId || !archived.id || !archived.from || archived.body === null) {
           continue;
         }
 
@@ -421,9 +400,7 @@ export default function Home() {
         });
       }
 
-      const history = result.messages
-        .map((message) => normalizeMessage(message, myJid))
-        .filter((message): message is ConversationMessage => message !== null);
+      const history = result.messages.map((message) => normalizeMessage(message, myJid)).filter((message): message is ConversationMessage => message !== null);
 
       // Restore archived reactions.
 
@@ -457,8 +434,7 @@ export default function Home() {
 
       setMessages((previous) => mergeMessages(previous, history));
 
-      const hasMore =
-        !result.complete && result.first !== null && result.first !== before;
+      const hasMore = !result.complete && result.first !== null && result.first !== before;
 
       historyCursorRef.current = result.first;
       hasMoreHistoryRef.current = hasMore;
@@ -553,12 +529,7 @@ export default function Home() {
   function handleReaction(message: ConversationMessage, emoji: string) {
     const client = clientRef.current;
 
-    if (
-      !client?.isOnline ||
-      !client.jid ||
-      !recipient ||
-      !message.replyTargetId
-    ) {
+    if (!client?.isOnline || !client.jid || !recipient || !message.replyTargetId) {
       return;
     }
 
@@ -570,12 +541,7 @@ export default function Home() {
 
     const emojis = toggleEmoji(current, emoji);
 
-    const eventId = client.sendReactions(
-      recipient,
-      messageId,
-      emojis,
-      !message.noStore,
-    );
+    const eventId = client.sendReactions(recipient, messageId, emojis, !message.noStore);
 
     updateReaction({
       messageId,
@@ -593,11 +559,7 @@ export default function Home() {
   }
 
   function handleEdit(message: ConversationMessage) {
-    if (
-      !message.isMine ||
-      !message.protocolId ||
-      message.protocolId !== latestOutgoing?.protocolId
-    ) {
+    if (!message.isMine || !message.protocolId || message.protocolId !== latestOutgoing?.protocolId) {
       return;
     }
 
@@ -613,15 +575,7 @@ export default function Home() {
   function handleSaveEdit(message: ConversationMessage, body: string) {
     const client = clientRef.current;
 
-    if (
-      !client?.isOnline ||
-      !client.jid ||
-      !recipient ||
-      !message.isMine ||
-      !message.protocolId ||
-      message.protocolId !== latestOutgoing?.protocolId ||
-      getBareJid(client.jid) !== message.from
-    ) {
+    if (!client?.isOnline || !client.jid || !recipient || !message.isMine || !message.protocolId || message.protocolId !== latestOutgoing?.protocolId || getBareJid(client.jid) !== message.from) {
       return;
     }
 
@@ -632,11 +586,7 @@ export default function Home() {
     let reply: ReplyTarget | undefined;
 
     if (message.reply?.to) {
-      const original = displayedMessages.find(
-        (item) =>
-          item.replyTargetId === message.reply?.id &&
-          item.from === getBareJid(message.reply?.to ?? ""),
-      );
+      const original = displayedMessages.find((item) => item.replyTargetId === message.reply?.id && item.from === getBareJid(message.reply?.to ?? ""));
 
       const fallbackBody = message.reply.fallbackText
         ?.replace(/^> [^\n]+ wrote:\n/, "")
@@ -688,17 +638,9 @@ export default function Home() {
 
       <p>Recipient: {recipient || "-"}</p>
 
-      <ConnectDialog
-        onConnect={connect}
-        disabled={status !== "disconnected" && status !== "error"}
-      />
+      <ConnectDialog onConnect={connect} disabled={status !== "disconnected" && status !== "error"} />
 
-      <button
-        type="button"
-        onClick={disconnect}
-        disabled={status === "disconnected"}
-        className="cursor-pointer rounded bg-red-600 px-4 py-2 text-white disabled:opacity-50"
-      >
+      <button type="button" onClick={disconnect} disabled={status === "disconnected"} className="cursor-pointer rounded bg-red-600 px-4 py-2 text-white disabled:opacity-50">
         Disconnect
       </button>
 
@@ -707,9 +649,7 @@ export default function Home() {
           <div className="flex w-full max-w-lg items-center justify-between text-sm text-gray-500">
             <span>{messages.length} messages</span>
 
-            <span>
-              {historyCursor && hasMoreHistory ? "More history available" : ""}
-            </span>
+            <span>{historyCursor && hasMoreHistory ? "More history available" : ""}</span>
           </div>
 
           <MessageList
@@ -732,10 +672,7 @@ export default function Home() {
         </>
       )}
 
-      <div
-        aria-live="polite"
-        className="min-h-5 w-full max-w-lg text-sm text-gray-500"
-      >
+      <div aria-live="polite" className="min-h-5 w-full max-w-lg text-sm text-gray-500">
         {Array.from(typingUsers).map((from) => (
           <p key={from}>{from.split("@")[0]} is typing...</p>
         ))}
@@ -744,33 +681,18 @@ export default function Home() {
       {replyTo && (
         <div className="flex w-full max-w-lg items-center gap-3 rounded-lg border-l-4 border-blue-500 bg-blue-50 p-3 dark:bg-blue-950">
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-blue-600 dark:text-blue-300">
-              Replying to{" "}
-              {replyTo.isMine ? "yourself" : replyTo.from.split("@")[0]}
-            </p>
+            <p className="text-sm font-semibold text-blue-600 dark:text-blue-300">Replying to {replyTo.isMine ? "yourself" : replyTo.from.split("@")[0]}</p>
 
-            <p className="truncate text-sm text-gray-600 dark:text-gray-300">
-              {replyTo.body}
-            </p>
+            <p className="truncate text-sm text-gray-600 dark:text-gray-300">{replyTo.body}</p>
           </div>
 
-          <button
-            type="button"
-            onClick={cancelReply}
-            aria-label="Cancel reply"
-            className="cursor-pointer rounded-full px-3 py-1 text-xl text-gray-500 hover:bg-gray-200 dark:hover:bg-neutral-700"
-          >
+          <button type="button" onClick={cancelReply} aria-label="Cancel reply" className="cursor-pointer rounded-full px-3 py-1 text-xl text-gray-500 hover:bg-gray-200 dark:hover:bg-neutral-700">
             ×
           </button>
         </div>
       )}
 
-      <MessageInput
-        key={jid ?? "offline"}
-        onSend={handleSendMessage}
-        onChatState={handleChatState}
-        disabled={status !== "online" || editingId !== null}
-      />
+      <MessageInput key={jid ?? "offline"} onSend={handleSendMessage} onChatState={handleChatState} disabled={status !== "online" || editingId !== null} />
     </main>
   );
 }

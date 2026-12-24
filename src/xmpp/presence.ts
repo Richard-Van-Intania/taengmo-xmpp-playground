@@ -17,10 +17,7 @@ export interface PresenceOptions {
   priority?: number;
 }
 
-export function sendPresence(
-  socket: WebSocket,
-  options: PresenceOptions = {},
-): void {
+export function sendPresence(socket: WebSocket, options: PresenceOptions = {}): void {
   if (socket.readyState !== WebSocket.OPEN) {
     throw new Error("WebSocket is not connected");
   }
@@ -40,11 +37,7 @@ export function sendPresence(
   }
 
   if (options.priority !== undefined) {
-    if (
-      !Number.isInteger(options.priority) ||
-      options.priority < -128 ||
-      options.priority > 127
-    ) {
+    if (!Number.isInteger(options.priority) || options.priority < -128 || options.priority > 127) {
       throw new Error("Priority must be between -128 and 127");
     }
 
@@ -64,12 +57,7 @@ export function sendUnavailablePresence(socket: WebSocket): void {
 
 export function parsePresence(root: Element): Presence {
   const getText = (name: string): string | null => {
-    return (
-      Array.from(root.children).find(
-        (element) =>
-          element.localName === name && element.namespaceURI === NS.CLIENT,
-      )?.textContent ?? null
-    );
+    return Array.from(root.children).find((element) => element.localName === name && element.namespaceURI === NS.CLIENT)?.textContent ?? null;
   };
 
   return {

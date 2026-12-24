@@ -16,10 +16,7 @@ export function getCorrectionKey(from: string, targetId: string): string {
 }
 
 export function parseCorrection(root: Element): string | null {
-  const replacements = Array.from(root.children).filter(
-    (element) =>
-      element.namespaceURI === NS.CORRECT && element.localName === "replace",
-  );
+  const replacements = Array.from(root.children).filter((element) => element.namespaceURI === NS.CORRECT && element.localName === "replace");
 
   if (replacements.length !== 1) {
     return null;
@@ -36,10 +33,7 @@ export function appendCorrection(message: Element, targetId: string): void {
   message.appendChild(replace);
 }
 
-export function applyCorrection(
-  previous: CorrectionState,
-  correction: MessageCorrection,
-): CorrectionState {
+export function applyCorrection(previous: CorrectionState, correction: MessageCorrection): CorrectionState {
   const key = getCorrectionKey(correction.from, correction.targetId);
 
   const existing = previous.get(key);
@@ -48,10 +42,7 @@ export function applyCorrection(
     return previous;
   }
 
-  if (
-    existing &&
-    existing.timestamp.getTime() > correction.timestamp.getTime()
-  ) {
+  if (existing && existing.timestamp.getTime() > correction.timestamp.getTime()) {
     return previous;
   }
 
@@ -65,10 +56,7 @@ export function applyCorrection(
   return next;
 }
 
-export function applyCorrectionsToMessages(
-  messages: ConversationMessage[],
-  corrections: CorrectionState,
-): ConversationMessage[] {
+export function applyCorrectionsToMessages(messages: ConversationMessage[], corrections: CorrectionState): ConversationMessage[] {
   return messages.map((message) => {
     if (!message.protocolId) return message;
 

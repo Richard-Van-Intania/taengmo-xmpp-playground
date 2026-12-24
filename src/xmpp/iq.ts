@@ -28,13 +28,7 @@ export class IQManager {
     this.domain = domain;
   }
 
-  request({
-    type,
-    to,
-    payload,
-    timeout = 10000,
-    expectedFrom,
-  }: IQRequest): Promise<Element> {
+  request({ type, to, payload, timeout = 10000, expectedFrom }: IQRequest): Promise<Element> {
     return new Promise((resolve, reject) => {
       if (this.socket.readyState !== WebSocket.OPEN) {
         reject(new Error("WebSocket is not connected"));
@@ -119,15 +113,9 @@ export class IQManager {
     this.pending.delete(id);
 
     if (type === "error") {
-      const error = Array.from(root.children).find(
-        (element) => element.localName === "error",
-      );
+      const error = Array.from(root.children).find((element) => element.localName === "error");
 
-      const condition = Array.from(error?.children ?? []).find(
-        (element) =>
-          element.namespaceURI === "urn:ietf:params:xml:ns:xmpp-stanzas" &&
-          element.localName !== "text",
-      );
+      const condition = Array.from(error?.children ?? []).find((element) => element.namespaceURI === "urn:ietf:params:xml:ns:xmpp-stanzas" && element.localName !== "text");
 
       pending.reject(new Error(condition?.localName ?? "IQ request failed"));
 

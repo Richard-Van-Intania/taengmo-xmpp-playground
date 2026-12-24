@@ -1,12 +1,6 @@
 import { NS } from "./namespaces";
 
-export const CHAT_STATES = [
-  "active",
-  "composing",
-  "paused",
-  "inactive",
-  "gone",
-] as const;
+export const CHAT_STATES = ["active", "composing", "paused", "inactive", "gone"] as const;
 
 export type ChatState = (typeof CHAT_STATES)[number];
 
@@ -16,11 +10,7 @@ export interface ChatStateNotification {
   state: ChatState;
 }
 
-export function sendChatState(
-  socket: WebSocket,
-  to: string,
-  state: ChatState,
-): void {
+export function sendChatState(socket: WebSocket, to: string, state: ChatState): void {
   if (socket.readyState !== WebSocket.OPEN) {
     throw new Error("WebSocket is not connected");
   }

@@ -7,10 +7,7 @@ export interface DeliveryReceipt {
 }
 
 export function requestsReceipt(root: Element): boolean {
-  return Array.from(root.children).some(
-    (element) =>
-      element.namespaceURI === NS.RECEIPTS && element.localName === "request",
-  );
+  return Array.from(root.children).some((element) => element.namespaceURI === NS.RECEIPTS && element.localName === "request");
 }
 
 export function parseReceipt(root: Element): DeliveryReceipt | null {
@@ -20,10 +17,7 @@ export function parseReceipt(root: Element): DeliveryReceipt | null {
     return null;
   }
 
-  const received = Array.from(root.children).find(
-    (element) =>
-      element.namespaceURI === NS.RECEIPTS && element.localName === "received",
-  );
+  const received = Array.from(root.children).find((element) => element.namespaceURI === NS.RECEIPTS && element.localName === "received");
 
   const id = received?.getAttribute("id");
 
@@ -36,11 +30,7 @@ export function parseReceipt(root: Element): DeliveryReceipt | null {
   };
 }
 
-export function sendReceipt(
-  socket: WebSocket,
-  to: string,
-  messageId: string,
-): void {
+export function sendReceipt(socket: WebSocket, to: string, messageId: string): void {
   if (socket.readyState !== WebSocket.OPEN) {
     throw new Error("WebSocket is not connected");
   }

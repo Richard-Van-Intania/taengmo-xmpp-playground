@@ -6,11 +6,7 @@ export function getAuthMechanisms(root: Element): string[] {
     .filter((value): value is string => value !== null);
 }
 
-export function authenticatePlain(
-  socket: WebSocket,
-  username: string,
-  password: string,
-): void {
+export function authenticatePlain(socket: WebSocket, username: string, password: string): void {
   if (!socket.url.startsWith("wss://")) {
     throw new Error("Authentication requires WSS");
   }

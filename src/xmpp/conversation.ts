@@ -28,27 +28,15 @@ export function getBareJid(jid: string): string {
   return jid.split("/")[0];
 }
 
-export function normalizeMessage(
-  message: ChatMessage | ArchivedMessage,
-  myJid: string,
-): ConversationMessage | null {
-  if (
-    message.type !== "chat" ||
-    !message.body ||
-    !message.from ||
-    message.reaction ||
-    message.replaceId
-  ) {
+export function normalizeMessage(message: ChatMessage | ArchivedMessage, myJid: string): ConversationMessage | null {
+  if (message.type !== "chat" || !message.body || !message.from || message.reaction || message.replaceId) {
     return null;
   }
 
   const myBareJid = getBareJid(myJid);
   const from = getBareJid(message.from);
 
-  const archiveId =
-    "archiveId" in message
-      ? message.archiveId
-      : (message.stanzaIds.find((item) => item.by === myBareJid)?.id ?? null);
+  const archiveId = "archiveId" in message ? message.archiveId : (message.stanzaIds.find((item) => item.by === myBareJid)?.id ?? null);
 
   const timestamp = "timestamp" in message ? message.timestamp : new Date();
 
@@ -65,8 +53,7 @@ export function normalizeMessage(
     isMine: from === myBareJid,
     deliveryStatus: null,
 
-    markable:
-      message.markable && message.id !== null && !("archiveId" in message),
+    markable: message.markable && message.id !== null && !("archiveId" in message),
 
     reply: message.reply,
     replyTargetId: message.originId ?? message.id,
@@ -77,10 +64,7 @@ export function normalizeMessage(
   };
 }
 
-export function mergeMessages(
-  previous: ConversationMessage[],
-  incoming: ConversationMessage[],
-): ConversationMessage[] {
+export function mergeMessages(previous: ConversationMessage[], incoming: ConversationMessage[]): ConversationMessage[] {
   const messages = [...previous];
 
   const archiveIndex = new Map<string, number>();
@@ -102,28 +86,15 @@ export function mergeMessages(
   messages.forEach(register);
 
   for (const message of incoming) {
-    const archiveMatch = message.archiveId
-      ? archiveIndex.get(message.archiveId)
-      : undefined;
+    const archiveMatch = message.archiveId ? archiveIndex.get(message.archiveId) : undefined;
 
-    const originMatch = message.originId
-      ? originIndex.get(JSON.stringify([message.from, message.originId]))
-      : undefined;
+    const originMatch = message.originId ? originIndex.get(JSON.stringify([message.from, message.originId])) : undefined;
 
-    const idMatch = messageIndex.get(
-      JSON.stringify([message.from, message.id]),
-    );
+    const idMatch = messageIndex.get(JSON.stringify([message.from, message.id]));
 
     const index = archiveMatch ?? originMatch ?? idMatch;
 
-    if (
-      index !== undefined &&
-      !(
-        messages[index].archiveId &&
-        message.archiveId &&
-        messages[index].archiveId !== message.archiveId
-      )
-    ) {
+    if (index !== undefined && !(messages[index].archiveId && message.archiveId && messages[index].archiveId !== message.archiveId)) {
       const existing = messages[index];
 
       messages[index] = {
@@ -144,21 +115,11 @@ export function mergeMessages(
   return messages.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 }
 
-export function markMessageDelivered(
-  messages: ConversationMessage[],
-  messageId: string,
-  senderJid: string,
-): ConversationMessage[] {
+export function markMessageDelivered(messages: ConversationMessage[], messageId: string, senderJid: string): ConversationMessage[] {
   const sender = getBareJid(senderJid);
 
   return messages.map((message) => {
-    if (
-      !message.isMine ||
-      message.id !== messageId ||
-      message.to !== sender ||
-      message.deliveryStatus === "read" ||
-      message.deliveryStatus === "delivered"
-    ) {
+    if (!message.isMine || message.id !== messageId || message.to !== sender || message.deliveryStatus === "read" || message.deliveryStatus === "delivered") {
       return message;
     }
 
@@ -169,17 +130,10 @@ export function markMessageDelivered(
   });
 }
 
-export function markMessagesDisplayed(
-  messages: ConversationMessage[],
-  messageId: string,
-  senderJid: string,
-): ConversationMessage[] {
+export function markMessagesDisplayed(messages: ConversationMessage[], messageId: string, senderJid: string): ConversationMessage[] {
   const sender = getBareJid(senderJid);
 
-  const targetIndex = messages.findIndex(
-    (message) =>
-      message.isMine && message.to === sender && message.id === messageId,
-  );
+  const targetIndex = messages.findIndex((message) => message.isMine && message.to === sender && message.id === messageId);
 
   if (targetIndex === -1) {
     return messages;
@@ -190,13 +144,7 @@ export function markMessagesDisplayed(
   }
 
   return messages.map((message, index) => {
-    if (
-      index > targetIndex ||
-      !message.isMine ||
-      message.to !== sender ||
-      message.deliveryStatus === null ||
-      message.deliveryStatus === "read"
-    ) {
+    if (index > targetIndex || !message.isMine || message.to !== sender || message.deliveryStatus === null || message.deliveryStatus === "read") {
       return message;
     }
 

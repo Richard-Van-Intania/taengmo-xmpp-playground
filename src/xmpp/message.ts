@@ -2,20 +2,9 @@ import { appendCorrection, parseCorrection } from "./correction";
 import { isMarkable } from "./markers";
 import { NS } from "./namespaces";
 import { type MessageReaction, parseReactions } from "./reactions";
-import {
-  appendReply,
-  createReplyFallback,
-  type MessageReply,
-  parseReply,
-  type ReplyTarget,
-} from "./reply";
+import { appendReply, createReplyFallback, type MessageReply, parseReply, type ReplyTarget } from "./reply";
 
-export type MessageType =
-  | "chat"
-  | "groupchat"
-  | "normal"
-  | "headline"
-  | "error";
+export type MessageType = "chat" | "groupchat" | "normal" | "headline" | "error";
 
 export interface StanzaId {
   id: string;
@@ -47,10 +36,7 @@ export interface SendMessageOptions {
   noStore?: boolean;
 }
 
-export function sendMessage(
-  socket: WebSocket,
-  options: SendMessageOptions,
-): string {
+export function sendMessage(socket: WebSocket, options: SendMessageOptions): string {
   if (socket.readyState !== WebSocket.OPEN) {
     throw new Error("WebSocket is not connected");
   }
@@ -131,15 +117,9 @@ export function sendMessage(
 export function parseMessage(root: Element): ChatMessage {
   const children = Array.from(root.children);
 
-  const body = children.find(
-    (element) =>
-      element.localName === "body" && element.namespaceURI === NS.CLIENT,
-  );
+  const body = children.find((element) => element.localName === "body" && element.namespaceURI === NS.CLIENT);
 
-  const originId = children.find(
-    (element) =>
-      element.localName === "origin-id" && element.namespaceURI === NS.SID,
-  );
+  const originId = children.find((element) => element.localName === "origin-id" && element.namespaceURI === NS.SID);
 
   const stanzaIds: StanzaId[] = [];
 
@@ -169,19 +149,10 @@ export function parseMessage(root: Element): ChatMessage {
 
     reaction: parseReactions(root),
 
-    noStore: children.some(
-      (element) =>
-        element.namespaceURI === NS.HINTS && element.localName === "no-store",
-    ),
+    noStore: children.some((element) => element.namespaceURI === NS.HINTS && element.localName === "no-store"),
 
     replaceId: parseCorrection(root),
 
-    delayStamp:
-      children
-        .find(
-          (element) =>
-            element.namespaceURI === NS.DELAY && element.localName === "delay",
-        )
-        ?.getAttribute("stamp") ?? null,
+    delayStamp: children.find((element) => element.namespaceURI === NS.DELAY && element.localName === "delay")?.getAttribute("stamp") ?? null,
   };
 }
