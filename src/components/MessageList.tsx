@@ -13,6 +13,7 @@ import {
   getBareJid,
   type ReactionState,
 } from "@/xmpp";
+import MessageEditor from "./MessageEditor";
 import MessageReactions from "./MessageReactions";
 
 interface MessageListProps {
@@ -27,6 +28,16 @@ interface MessageListProps {
   reactions: ReactionState;
 
   onReact: (message: ConversationMessage, emoji: string) => void;
+
+  editingId: string | null;
+
+  editableMessageId: string | null;
+
+  onEdit: (message: ConversationMessage) => void;
+
+  onCancelEdit: () => void;
+
+  onSaveEdit: (message: ConversationMessage, body: string) => void;
 }
 
 interface ScrollAnchor {
@@ -52,6 +63,12 @@ export default function MessageList({
   myJid,
   reactions,
   onReact,
+
+  editingId,
+  editableMessageId,
+  onEdit,
+  onCancelEdit,
+  onSaveEdit,
 }: MessageListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -343,11 +360,30 @@ export default function MessageList({
                   : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"
               }`}
             >
-              {renderReply(message)}
+              {message.isMine &&
+              message.protocolId !== null &&
+              editingId === message.protocolId ? (
+                <MessageEditor
+                  key={message.protocolId}
+                  initialBody={message.body}
+                  onSave={(body) => onSaveEdit(message, body)}
+                  onCancel={onCancelEdit}
+                />
+              ) : (
+                <div
+                  className={`max-w-[80%] rounded-2xl px-4 py-2 ${
+                    message.isMine
+                      ? "rounded-br-sm bg-blue-600 text-white"
+                      : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"
+                  }`}
+                >
+                  {renderReply(message)}
 
-              <p className="wrap-anywhere whitespace-pre-wrap">
-                {message.body}
-              </p>
+                  <p className="wrap-anywhere whitespace-pre-wrap">
+                    {message.body}
+                  </p>
+                </div>
+              )}
             </div>
 
             {message.replyTargetId && (
@@ -359,6 +395,15 @@ export default function MessageList({
             )}
 
             <div className="flex items-center gap-1 text-xs text-gray-400">
+              {message.editedAt && (
+                <span
+                  title={`Edited ${message.editedAt.toLocaleString()}`}
+                  className="italic text-gray-400"
+                >
+                  edited
+                </span>
+              )}
+
               <span>
                 {message.timestamp.toLocaleString([], {
                   month: "short",
@@ -404,6 +449,19 @@ export default function MessageList({
               >
                 ↩ Reply
               </button>
+
+              {message.isMine &&
+                message.protocolId !== null &&
+                message.protocolId === editableMessageId &&
+                editingId === null && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(message)}
+                    className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500"
+                  >
+                    Edit
+                  </button>
+                )}
             </div>
           </div>
         ))}

@@ -1,19 +1,23 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ConnectDialog, {
   type ConnectCredentials,
 } from "@/components/ConnectDialog";
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import {
+  applyCorrection,
+  applyCorrectionsToMessages,
   applyReaction,
   type ChatState,
   type ConnectionStatus,
   type ConversationMessage,
+  type CorrectionState,
   createReplyFallback,
   getBareJid,
   getUserReactions,
+  type MessageCorrection,
   markMessageDelivered,
   markMessagesDisplayed,
   mergeMessages,
@@ -55,6 +59,20 @@ export default function Home() {
   const historyCursorRef = useRef<string | null>(null);
   const hasMoreHistoryRef = useRef(true);
 
+  const [corrections, setCorrections] = useState<CorrectionState>(
+    () => new Map(),
+  );
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const displayedMessages = useMemo(() => {
+    return applyCorrectionsToMessages(messages, corrections);
+  }, [messages, corrections]);
+
+  const latestOutgoing = useMemo(() => {
+    return [...displayedMessages].reverse().find((message) => message.isMine);
+  }, [displayedMessages]);
+
   function connect({ username, password, recipient }: ConnectCredentials) {
     clientRef.current?.disconnect();
 
@@ -65,6 +83,7 @@ export default function Home() {
 
     resetPagination();
     resetReactions();
+    resetCorrections();
 
     setHistoryCursor(null);
     setHasMoreHistory(true);
@@ -94,6 +113,7 @@ export default function Home() {
 
         resetPagination();
         resetReactions();
+        resetCorrections();
       }
     };
 
@@ -189,6 +209,18 @@ export default function Home() {
       updateReaction(reaction);
     };
 
+    client.onCorrection = (correction) => {
+      if (clientRef.current !== client) return;
+
+      if (getBareJid(correction.from) !== recipient) {
+        return;
+      }
+
+      console.log("Incoming correction:", correction);
+
+      setCorrections((previous) => applyCorrection(previous, correction));
+    };
+
     client.connect();
   }
 
@@ -273,6 +305,7 @@ export default function Home() {
 
     const outgoing: ConversationMessage = {
       id,
+      protocolId: id,
       archiveId: null,
       originId: id,
       from: getBareJid(client.jid),
@@ -282,6 +315,7 @@ export default function Home() {
       isMine: true,
       deliveryStatus: "sent",
       markable: true,
+      noStore: false,
 
       replyTargetId: id,
 
@@ -292,7 +326,9 @@ export default function Home() {
             fallbackText: createReplyFallback(reply),
           }
         : null,
-      noStore: false,
+
+      editedAt: null,
+      lastCorrectionId: null,
     };
 
     setMessages((previous) => mergeMessages(previous, [outgoing]));
@@ -341,6 +377,48 @@ export default function Home() {
 
       if (clientRef.current !== client || !client.isOnline) {
         return;
+      }
+
+      // XEP-0308 — Restore archived corrections
+
+      const archivedCorrections: MessageCorrection[] = [];
+
+      for (const archived of result.messages) {
+        if (
+          archived.type !== "chat" ||
+          !archived.replaceId ||
+          !archived.id ||
+          !archived.from ||
+          archived.body === null
+        ) {
+          continue;
+        }
+
+        const sender = getBareJid(archived.from);
+
+        if (sender !== getBareJid(myJid) && sender !== recipient) {
+          continue;
+        }
+
+        archivedCorrections.push({
+          targetId: archived.replaceId,
+          eventId: archived.id,
+          from: sender,
+          body: archived.body,
+          timestamp: archived.timestamp,
+        });
+      }
+
+      if (archivedCorrections.length > 0) {
+        setCorrections((previous) => {
+          let next = previous;
+
+          for (const correction of archivedCorrections) {
+            next = applyCorrection(next, correction);
+          }
+
+          return next;
+        });
       }
 
       const history = result.messages
@@ -514,6 +592,92 @@ export default function Home() {
     });
   }
 
+  function handleEdit(message: ConversationMessage) {
+    if (
+      !message.isMine ||
+      !message.protocolId ||
+      message.protocolId !== latestOutgoing?.protocolId
+    ) {
+      return;
+    }
+
+    setReplyTo(null);
+
+    setEditingId(message.protocolId);
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+  }
+
+  function handleSaveEdit(message: ConversationMessage, body: string) {
+    const client = clientRef.current;
+
+    if (
+      !client?.isOnline ||
+      !client.jid ||
+      !recipient ||
+      !message.isMine ||
+      !message.protocolId ||
+      message.protocolId !== latestOutgoing?.protocolId ||
+      getBareJid(client.jid) !== message.from
+    ) {
+      return;
+    }
+
+    if (!body.trim() || body === message.body) {
+      return;
+    }
+
+    let reply: ReplyTarget | undefined;
+
+    if (message.reply?.to) {
+      const original = displayedMessages.find(
+        (item) =>
+          item.replyTargetId === message.reply?.id &&
+          item.from === getBareJid(message.reply?.to ?? ""),
+      );
+
+      const fallbackBody = message.reply.fallbackText
+        ?.replace(/^> [^\n]+ wrote:\n/, "")
+        .replace(/^> ?/gm, "")
+        .trim();
+
+      reply = {
+        id: message.reply.id,
+        to: message.reply.to,
+        body: original?.body ?? fallbackBody ?? "Original message unavailable",
+      };
+    }
+
+    const eventId = client.sendMessage({
+      to: recipient,
+      body,
+      replaceId: message.protocolId,
+      reply,
+      noStore: message.noStore,
+    });
+
+    const correction: MessageCorrection = {
+      targetId: message.protocolId,
+      eventId,
+      from: getBareJid(client.jid),
+      body,
+      timestamp: new Date(),
+    };
+
+    setCorrections((previous) => applyCorrection(previous, correction));
+
+    setEditingId(null);
+
+    console.log("Outgoing correction:", correction);
+  }
+
+  function resetCorrections() {
+    setCorrections(new Map());
+    setEditingId(null);
+  }
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -550,7 +714,7 @@ export default function Home() {
 
           <MessageList
             key={jid}
-            messages={messages}
+            messages={displayedMessages}
             loadingHistory={loadingHistory}
             hasMoreHistory={hasMoreHistory}
             onLoadOlder={loadOlderMessages}
@@ -559,6 +723,11 @@ export default function Home() {
             myJid={jid ?? ""}
             reactions={reactions}
             onReact={handleReaction}
+            editingId={editingId}
+            editableMessageId={latestOutgoing?.protocolId ?? null}
+            onEdit={handleEdit}
+            onCancelEdit={cancelEdit}
+            onSaveEdit={handleSaveEdit}
           />
         </>
       )}
@@ -600,7 +769,7 @@ export default function Home() {
         key={jid ?? "offline"}
         onSend={handleSendMessage}
         onChatState={handleChatState}
-        disabled={status !== "online"}
+        disabled={status !== "online" || editingId !== null}
       />
     </main>
   );
