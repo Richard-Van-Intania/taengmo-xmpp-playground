@@ -1,8 +1,14 @@
 /** biome-ignore-all lint/correctness/useExhaustiveDependencies: <> */
 "use client";
 
-import { type UIEvent, useEffect, useLayoutEffect, useRef } from "react";
-import type { ConversationMessage } from "@/xmpp";
+import {
+  type UIEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
+import { type ConversationMessage, getBareJid } from "@/xmpp";
 
 interface MessageListProps {
   messages: ConversationMessage[];
@@ -10,6 +16,7 @@ interface MessageListProps {
   hasMoreHistory: boolean;
   onLoadOlder: () => void;
   onDisplayed: (messageId: string) => boolean;
+  onReply: (message: ConversationMessage) => void;
 }
 
 interface ScrollAnchor {
@@ -31,6 +38,7 @@ export default function MessageList({
   hasMoreHistory,
   onLoadOlder,
   onDisplayed,
+  onReply,
 }: MessageListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -41,6 +49,45 @@ export default function MessageList({
   const initializedRef = useRef(false);
 
   const lastDisplayedRef = useRef<string | null>(null);
+
+  const messageIndex = useMemo(() => {
+    const index = new Map<string, ConversationMessage>();
+
+    for (const message of messages) {
+      if (message.replyTargetId) {
+        const key = JSON.stringify([message.from, message.replyTargetId]);
+
+        index.set(key, message);
+      }
+    }
+
+    return index;
+  }, [messages]);
+
+  function getOriginalMessage(
+    message: ConversationMessage,
+  ): ConversationMessage | undefined {
+    const reply = message.reply;
+
+    if (!reply?.to) return undefined;
+
+    const key = JSON.stringify([getBareJid(reply.to), reply.id]);
+
+    return messageIndex.get(key);
+  }
+
+  function getFallbackText(message: ConversationMessage): string {
+    const fallback = message.reply?.fallbackText;
+
+    if (!fallback) {
+      return "Original message unavailable";
+    }
+
+    return fallback
+      .replace(/^> [^\n]+ wrote:\n/, "")
+      .replace(/^> ?/gm, "")
+      .trim();
+  }
 
   function rememberPosition(container: HTMLDivElement) {
     const distanceFromBottom =
@@ -198,6 +245,42 @@ export default function MessageList({
     };
   }, [messages, onDisplayed]);
 
+  function renderReply(message: ConversationMessage) {
+    if (!message.reply) return null;
+
+    const original = getOriginalMessage(message);
+
+    const author = original
+      ? original.isMine
+        ? "You"
+        : original.from.split("@")[0]
+      : "Quoted message";
+
+    const text = original?.body ?? getFallbackText(message);
+
+    return (
+      <div
+        className={`mb-2 rounded-lg border-l-4 px-3 py-2 ${
+          message.isMine
+            ? "border-blue-200 bg-blue-800/50"
+            : "border-blue-500 bg-black/5 dark:bg-white/10"
+        }`}
+      >
+        <p
+          className={`mb-1 text-xs font-semibold ${
+            message.isMine
+              ? "text-blue-100"
+              : "text-blue-600 dark:text-blue-400"
+          }`}
+        >
+          ↪ {author}
+        </p>
+
+        <p className="line-clamp-2 wrap-anywhere text-sm opacity-80">{text}</p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex w-full max-w-lg flex-col gap-2">
       <div className="flex h-6 items-center justify-center text-sm text-gray-500">
@@ -247,6 +330,8 @@ export default function MessageList({
                   : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"
               }`}
             >
+              {renderReply(message)}
+
               <p className="wrap-anywhere whitespace-pre-wrap">
                 {message.body}
               </p>
@@ -289,6 +374,15 @@ export default function MessageList({
                   ✓✓
                 </span>
               )}
+
+              <button
+                type="button"
+                onClick={() => onReply(message)}
+                disabled={!message.replyTargetId}
+                className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500 disabled:opacity-40"
+              >
+                ↩ Reply
+              </button>
             </div>
           </div>
         ))}

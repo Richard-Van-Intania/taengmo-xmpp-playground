@@ -1,5 +1,6 @@
 import type { ArchivedMessage } from "./mam";
 import type { ChatMessage } from "./message";
+import type { MessageReply } from "./reply";
 
 export type DeliveryStatus = "sent" | "delivered" | "read";
 
@@ -14,6 +15,8 @@ export interface ConversationMessage {
   isMine: boolean;
   deliveryStatus: DeliveryStatus | null;
   markable: boolean;
+  reply: MessageReply | null;
+  replyTargetId: string | null;
 }
 
 export function getBareJid(jid: string): string {
@@ -49,8 +52,13 @@ export function normalizeMessage(
     timestamp,
     isMine: from === myBareJid,
     deliveryStatus: null,
+
     markable:
       message.markable && message.id !== null && !("archiveId" in message),
+
+    reply: message.reply,
+
+    replyTargetId: message.originId ?? message.id,
   };
 }
 

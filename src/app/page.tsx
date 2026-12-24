@@ -10,12 +10,14 @@ import {
   type ChatState,
   type ConnectionStatus,
   type ConversationMessage,
+  createReplyFallback,
   getBareJid,
   markMessageDelivered,
   markMessagesDisplayed,
   mergeMessages,
   NS,
   normalizeMessage,
+  type ReplyTarget,
   XMPPClient,
 } from "@/xmpp";
 
@@ -38,6 +40,8 @@ export default function Home() {
 
   const [recipient, setRecipient] = useState("");
 
+  const [replyTo, setReplyTo] = useState<ConversationMessage | null>(null);
+
   const historyLoadingRef = useRef(false);
   const historyCursorRef = useRef<string | null>(null);
   const hasMoreHistoryRef = useRef(true);
@@ -54,6 +58,8 @@ export default function Home() {
     setHistoryCursor(null);
     setHasMoreHistory(true);
     setLoadingHistory(false);
+
+    setReplyTo(null);
 
     const client = new XMPPClient({
       url: "wss://localhost:5443/websocket",
@@ -75,6 +81,8 @@ export default function Home() {
         setJid(null);
         setMessages([]);
         setTypingUsers(new Set());
+
+        setReplyTo(null);
 
         resetPagination();
       }
@@ -228,9 +236,18 @@ export default function Home() {
       return;
     }
 
+    const reply: ReplyTarget | undefined = replyTo?.replyTargetId
+      ? {
+          id: replyTo.replyTargetId,
+          to: replyTo.from,
+          body: replyTo.body,
+        }
+      : undefined;
+
     const id = client.sendMessage({
       to: recipient,
       body,
+      reply,
     });
 
     const outgoing: ConversationMessage = {
@@ -244,9 +261,21 @@ export default function Home() {
       isMine: true,
       deliveryStatus: "sent",
       markable: true,
+
+      replyTargetId: id,
+
+      reply: reply
+        ? {
+            id: reply.id,
+            to: reply.to,
+            fallbackText: createReplyFallback(reply),
+          }
+        : null,
     };
 
     setMessages((previous) => mergeMessages(previous, [outgoing]));
+
+    setReplyTo(null);
   }
 
   function handleChatState(state: ChatState) {
@@ -367,6 +396,16 @@ export default function Home() {
     return sent;
   }
 
+  function handleReply(message: ConversationMessage) {
+    if (!message.replyTargetId) return;
+
+    setReplyTo(message);
+  }
+
+  function cancelReply() {
+    setReplyTo(null);
+  }
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -408,6 +447,7 @@ export default function Home() {
             hasMoreHistory={hasMoreHistory}
             onLoadOlder={loadOlderMessages}
             onDisplayed={handleDisplayed}
+            onReply={handleReply}
           />
         </>
       )}
@@ -420,6 +460,30 @@ export default function Home() {
           <p key={from}>{from.split("@")[0]} is typing...</p>
         ))}
       </div>
+
+      {replyTo && (
+        <div className="flex w-full max-w-lg items-center gap-3 rounded-lg border-l-4 border-blue-500 bg-blue-50 p-3 dark:bg-blue-950">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-blue-600 dark:text-blue-300">
+              Replying to{" "}
+              {replyTo.isMine ? "yourself" : replyTo.from.split("@")[0]}
+            </p>
+
+            <p className="truncate text-sm text-gray-600 dark:text-gray-300">
+              {replyTo.body}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={cancelReply}
+            aria-label="Cancel reply"
+            className="cursor-pointer rounded-full px-3 py-1 text-xl text-gray-500 hover:bg-gray-200 dark:hover:bg-neutral-700"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       <MessageInput
         key={jid ?? "offline"}
