@@ -10,6 +10,7 @@ import { NS } from "./namespaces";
 import { type Presence, type PresenceOptions, parsePresence, sendPresence, sendUnavailablePresence } from "./presence";
 import { type ReactionUpdate, sendReactions } from "./reactions";
 import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
+import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "online" | "error";
 
@@ -527,5 +528,13 @@ export class XMPPClient {
     }
 
     return sendReactions(this.socket, to, messageId, emojis, store);
+  }
+
+  public async uploadFile(options: UploadOptions): Promise<UploadedFile> {
+    if (!this.iq || !this.isOnline) {
+      throw new Error("XMPP client is offline");
+    }
+
+    return uploadFile(this.iq, options);
   }
 }
