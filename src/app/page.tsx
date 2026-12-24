@@ -6,6 +6,7 @@ import ConnectDialog, {
 } from "@/components/ConnectDialog";
 import MessageInput from "@/components/MessageInput";
 import MessageList, { type UIMessage } from "@/components/MessageList";
+import type { ChatState } from "@/xmpp";
 import { type ConnectionStatus, NS, XMPPClient } from "@/xmpp";
 
 export default function Home() {
@@ -16,6 +17,8 @@ export default function Home() {
   const [jid, setJid] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<UIMessage[]>([]);
+
+  const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set());
 
   function connect({ username, password }: ConnectCredentials) {
     clientRef.current?.disconnect();
@@ -37,6 +40,7 @@ export default function Home() {
       if (status === "disconnected" || status === "error") {
         setJid(null);
         setMessages([]);
+        setTypingUsers(new Set());
       }
     };
 
@@ -73,6 +77,24 @@ export default function Home() {
 
     client.onError = (error) => {
       console.error("XMPP error:", error);
+    };
+
+    client.onChatState = (notification) => {
+      console.log("Chat state:", notification);
+
+      const from = notification.from;
+
+      setTypingUsers((previous) => {
+        const next = new Set(previous);
+
+        if (notification.state === "composing") {
+          next.add(from);
+        } else {
+          next.delete(from);
+        }
+
+        return next;
+      });
     };
 
     client.connect();
@@ -160,6 +182,10 @@ export default function Home() {
     console.log("Sent message:", outgoing);
   }
 
+  function handleChatState(to: string, state: ChatState) {
+    clientRef.current?.sendChatState(to, state);
+  }
+
   function disconnect() {
     clientRef.current?.disconnect();
     clientRef.current = null;
@@ -196,9 +222,19 @@ export default function Home() {
 
       <MessageList messages={messages} />
 
+      <div
+        aria-live="polite"
+        className="min-h-5 w-full max-w-lg text-sm text-gray-500"
+      >
+        {Array.from(typingUsers).map((from) => (
+          <p key={from}>{from.split("@")[0]} is typing...</p>
+        ))}
+      </div>
+
       <MessageInput
         key={jid ?? "offline"}
         onSend={handleSendMessage}
+        onChatState={handleChatState}
         disabled={status !== "online"}
       />
     </main>

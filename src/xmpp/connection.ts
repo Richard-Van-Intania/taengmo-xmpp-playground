@@ -1,5 +1,11 @@
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
 import {
+  type ChatState,
+  type ChatStateNotification,
+  parseChatState,
+  sendChatState,
+} from "./chat-state";
+import {
   type DiscoInfo,
   type DiscoItem,
   discoverInfo,
@@ -49,6 +55,10 @@ export class XMPPClient {
 
   private _jid: string | null = null;
 
+  private readonly lastChatStates = new Map<string, ChatState>();
+
+  private readonly chatStatePeers = new Set<string>();
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -58,6 +68,8 @@ export class XMPPClient {
   public onError?: (error: Error) => void;
 
   public onOnline?: (jid: string) => void;
+
+  public onChatState?: (notification: ChatStateNotification) => void;
 
   constructor(options: XMPPClientOptions) {
     this.options = options;
@@ -143,6 +155,9 @@ export class XMPPClient {
       if (this._status !== "error") {
         this.setStatus("disconnected");
       }
+
+      this.lastChatStates.clear();
+      this.chatStatePeers.clear();
     };
   }
 
@@ -222,6 +237,16 @@ export class XMPPClient {
 
       case "message": {
         if (root.namespaceURI !== NS.CLIENT) break;
+
+        const notification = parseChatState(root);
+
+        if (notification) {
+          const bareJid = notification.from.split("/")[0];
+
+          this.chatStatePeers.add(bareJid);
+
+          this.onChatState?.(notification);
+        }
 
         const message = parseMessage(root);
 
@@ -316,7 +341,15 @@ export class XMPPClient {
       throw new Error("XMPP client is offline");
     }
 
-    return sendMessage(this.socket, options);
+    const id = sendMessage(this.socket, options);
+
+    if ((options.type ?? "chat") === "chat") {
+      const bareJid = options.to.split("/")[0];
+
+      this.lastChatStates.set(bareJid, "active");
+    }
+
+    return id;
   }
 
   public sendPresence(options: PresenceOptions = {}): void {
@@ -374,5 +407,24 @@ export class XMPPClient {
     socket.close(1000, "User disconnected");
 
     this.setStatus("disconnected");
+
+    this.lastChatStates.clear();
+    this.chatStatePeers.clear();
+  }
+
+  public sendChatState(to: string, state: ChatState): void {
+    if (!this.socket || !this.isOnline) return;
+
+    const bareJid = to.split("/")[0];
+
+    if (!this.chatStatePeers.has(bareJid)) return;
+
+    if (this.lastChatStates.get(bareJid) === state) {
+      return;
+    }
+
+    sendChatState(this.socket, to, state);
+
+    this.lastChatStates.set(bareJid, state);
   }
 }

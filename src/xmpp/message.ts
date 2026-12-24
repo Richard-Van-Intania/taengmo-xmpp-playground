@@ -51,6 +51,13 @@ export function sendMessage(
   originId.setAttribute("id", id);
 
   message.appendChild(body);
+
+  if ((options.type ?? "chat") === "chat") {
+    const active = document.createElementNS(NS.CHAT_STATES, "active");
+
+    message.appendChild(active);
+  }
+
   message.appendChild(originId);
 
   const xml = new XMLSerializer().serializeToString(message);

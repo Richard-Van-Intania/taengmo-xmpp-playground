@@ -1,4 +1,5 @@
 export * from "./authentication";
+export * from "./chat-state";
 export * from "./connection";
 export * from "./discovery";
 export * from "./iq";
