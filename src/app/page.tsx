@@ -767,9 +767,9 @@ export default function Home() {
         </div>
       )}
 
-      <FileUpload key={jid ?? "offline"} service={uploadService} onUpload={handleUploadFile} disabled={status !== "online" || editingId !== null || replyTo !== null} />
+      <FileUpload key={`upload-${jid ?? "offline"}`} service={uploadService} onUpload={handleUploadFile} disabled={status !== "online" || editingId !== null || replyTo !== null} />
 
-      <MessageInput key={jid ?? "offline"} onSend={handleSendMessage} onChatState={handleChatState} disabled={status !== "online" || editingId !== null} />
+      <MessageInput key={`message-${jid ?? "offline"}`} onSend={handleSendMessage} onChatState={handleChatState} disabled={status !== "online" || editingId !== null} />
     </main>
   );
 }
