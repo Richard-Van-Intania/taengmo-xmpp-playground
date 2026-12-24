@@ -13,3 +13,4 @@ export * from "./presence";
 export * from "./reactions";
 export * from "./receipts";
 export * from "./reply";
+export * from "./upload";

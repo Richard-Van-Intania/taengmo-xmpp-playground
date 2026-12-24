@@ -108,3 +108,100 @@ export async function requestUploadSlot(iq: IQManager, service: UploadService, f
     headers,
   };
 }
+
+export function uploadToSlot(slot: UploadSlot, file: File, onProgress?: (progress: number) => void, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Upload cancelled", "AbortError"));
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+
+    const abort = () => xhr.abort();
+
+    function cleanup() {
+      signal?.removeEventListener("abort", abort);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+
+      const progress = Math.round((event.loaded / event.total) * 100);
+
+      onProgress?.(progress);
+    };
+
+    xhr.onload = () => {
+      cleanup();
+
+      if (xhr.status === 201) {
+        onProgress?.(100);
+        resolve();
+        return;
+      }
+
+      reject(new Error(`Upload failed: HTTP ${xhr.status}`));
+    };
+
+    xhr.onerror = () => {
+      cleanup();
+
+      reject(new Error("Network error during upload"));
+    };
+
+    xhr.ontimeout = () => {
+      cleanup();
+
+      reject(new Error("Upload timed out"));
+    };
+
+    xhr.onabort = () => {
+      cleanup();
+
+      reject(new DOMException("Upload cancelled", "AbortError"));
+    };
+
+    xhr.open("PUT", slot.putUrl);
+
+    xhr.timeout = 120000;
+
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+
+    for (const [name, value] of Object.entries(slot.headers)) {
+      xhr.setRequestHeader(name, value);
+    }
+
+    signal?.addEventListener("abort", abort, {
+      once: true,
+    });
+
+    try {
+      xhr.send(file);
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+}
+
+export async function uploadFile(iq: IQManager, options: UploadOptions): Promise<UploadedFile> {
+  const { file, service, onProgress, signal } = options;
+
+  signal?.throwIfAborted();
+
+  const slot = await requestUploadSlot(iq, service, file);
+
+  signal?.throwIfAborted();
+
+  await uploadToSlot(slot, file, onProgress, signal);
+
+  signal?.throwIfAborted();
+
+  return {
+    url: slot.getUrl,
+    filename: file.name,
+    size: file.size,
+    contentType: file.type || "application/octet-stream",
+  };
+}
