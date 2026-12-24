@@ -2,7 +2,8 @@
 "use client";
 
 import { type UIEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { type ConversationMessage, getBareJid, type ReactionState } from "@/xmpp";
+import { type ConversationMessage, getBareJid, isTrustedUploadUrl, type ReactionState } from "@/xmpp";
+import MessageAttachment from "./MessageAttachment";
 import MessageEditor from "./MessageEditor";
 import MessageReactions from "./MessageReactions";
 
@@ -295,7 +296,7 @@ export default function MessageList({
                 <div className={`max-w-[80%] rounded-2xl px-4 py-2 ${message.isMine ? "rounded-br-sm bg-blue-600 text-white" : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"}`}>
                   {renderReply(message)}
 
-                  <p className="wrap-anywhere whitespace-pre-wrap">{message.body}</p>
+                  {isTrustedUploadUrl(message.body) ? <MessageAttachment key={message.body} url={message.body} isMine={message.isMine} /> : <p className="wrap-anywhere whitespace-pre-wrap">{message.body}</p>}
                 </div>
               )}
             </div>
@@ -340,7 +341,7 @@ export default function MessageList({
                 ↩ Reply
               </button>
 
-              {message.isMine && message.protocolId !== null && message.protocolId === editableMessageId && editingId === null && (
+              {message.isMine && message.protocolId !== null && message.protocolId === editableMessageId && editingId === null && !isTrustedUploadUrl(message.body) && (
                 <button type="button" onClick={() => onEdit(message)} className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500">
                   Edit
                 </button>
