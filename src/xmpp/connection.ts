@@ -5,6 +5,7 @@ import {
   parseChatState,
   sendChatState,
 } from "./chat-state";
+import type { MessageCorrection } from "./correction";
 import {
   type DiscoInfo,
   type DiscoItem,
@@ -93,6 +94,8 @@ export class XMPPClient {
   public onDisplayed?: (marker: DisplayedMarker) => void;
 
   public onReaction?: (reaction: ReactionUpdate) => void;
+
+  public onCorrection?: (correction: MessageCorrection) => void;
 
   constructor(options: XMPPClientOptions) {
     this.options = options;
@@ -343,6 +346,34 @@ export class XMPPClient {
           requestsReceipt(root)
         ) {
           sendReceipt(socket, message.from, message.id);
+        }
+
+        // XEP-0308 — Last Message Correction
+
+        if (
+          message.type === "chat" &&
+          message.replaceId &&
+          message.id &&
+          message.from &&
+          message.body !== null
+        ) {
+          const timestamp = message.delayStamp
+            ? new Date(message.delayStamp)
+            : new Date();
+
+          if (Number.isNaN(timestamp.getTime())) {
+            break;
+          }
+
+          this.onCorrection?.({
+            targetId: message.replaceId,
+            eventId: message.id,
+            from: message.from.split("/")[0],
+            body: message.body,
+            timestamp,
+          });
+
+          break;
         }
 
         this.onMessage?.(message);
