@@ -100,3 +100,69 @@ export function sendReactions(
 
   return id;
 }
+
+export function applyReaction(
+  previous: ReactionState,
+  update: ReactionUpdate,
+): ReactionState {
+  const sender = update.from.split("/")[0];
+
+  const existing = previous.get(update.messageId)?.get(sender);
+
+  if (existing?.eventId === update.eventId) {
+    return previous;
+  }
+
+  // Ignore older updates arriving through history.
+  if (existing && existing.timestamp.getTime() > update.timestamp.getTime()) {
+    return previous;
+  }
+
+  const next = new Map(previous);
+
+  const users = new Map(previous.get(update.messageId) ?? []);
+
+  users.set(sender, {
+    ...update,
+    from: sender,
+    emojis: [...new Set(update.emojis)],
+  });
+
+  next.set(update.messageId, users);
+
+  return next;
+}
+
+export function getUserReactions(
+  reactions: ReactionState,
+  messageId: string,
+  jid: string,
+): string[] {
+  const bareJid = jid.split("/")[0];
+
+  return reactions.get(messageId)?.get(bareJid)?.emojis ?? [];
+}
+
+export function toggleEmoji(emojis: string[], emoji: string): string[] {
+  if (emojis.includes(emoji)) {
+    return emojis.filter((value) => value !== emoji);
+  }
+
+  return [...emojis, emoji];
+}
+
+export function countReactions(
+  users?: Map<string, ReactionUpdate>,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+
+  if (!users) return counts;
+
+  for (const user of users.values()) {
+    for (const emoji of user.emojis) {
+      counts.set(emoji, (counts.get(emoji) ?? 0) + 1);
+    }
+  }
+
+  return counts;
+}

@@ -9,5 +9,6 @@ export * from "./markers";
 export * from "./message";
 export * from "./namespaces";
 export * from "./presence";
+export * from "./reactions";
 export * from "./receipts";
 export * from "./reply";
