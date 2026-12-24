@@ -1,5 +1,12 @@
 import { isMarkable } from "./markers";
 import { NS } from "./namespaces";
+import {
+  appendReply,
+  createReplyFallback,
+  type MessageReply,
+  parseReply,
+  type ReplyTarget,
+} from "./reply";
 
 export type MessageType =
   | "chat"
@@ -22,12 +29,14 @@ export interface ChatMessage {
   originId: string | null;
   stanzaIds: StanzaId[];
   markable: boolean;
+  reply: MessageReply | null;
 }
 
 export interface SendMessageOptions {
   to: string;
   body: string;
   type?: MessageType;
+  reply?: ReplyTarget;
 }
 
 export function sendMessage(
@@ -40,21 +49,25 @@ export function sendMessage(
 
   const id = crypto.randomUUID();
 
+  const type = options.type ?? "chat";
+
   const message = document.createElementNS(NS.CLIENT, "message");
 
   message.setAttribute("to", options.to);
-  message.setAttribute("type", options.type ?? "chat");
+  message.setAttribute("type", type);
   message.setAttribute("id", id);
 
-  const body = document.createElementNS(NS.CLIENT, "body");
-  body.textContent = options.body;
+  // XEP-0461 and XEP-0428
 
-  const originId = document.createElementNS(NS.SID, "origin-id");
-  originId.setAttribute("id", id);
+  const fallbackText = options.reply ? createReplyFallback(options.reply) : "";
+
+  const body = document.createElementNS(NS.CLIENT, "body");
+
+  body.textContent = fallbackText + options.body;
 
   message.appendChild(body);
 
-  if ((options.type ?? "chat") === "chat") {
+  if (type === "chat") {
     // XEP-0085 — Chat states
 
     const active = document.createElementNS(NS.CHAT_STATES, "active");
@@ -73,6 +86,16 @@ export function sendMessage(
 
     message.appendChild(markable);
   }
+
+  if (options.reply) {
+    appendReply(message, options.reply, fallbackText);
+  }
+
+  // XEP-0359 — Origin ID
+
+  const originId = document.createElementNS(NS.SID, "origin-id");
+
+  originId.setAttribute("id", id);
 
   message.appendChild(originId);
 
@@ -109,14 +132,17 @@ export function parseMessage(root: Element): ChatMessage {
     }
   }
 
+  const parsedReply = parseReply(root, body?.textContent ?? null);
+
   return {
     id: root.getAttribute("id"),
     from: root.getAttribute("from"),
     to: root.getAttribute("to"),
     type: root.getAttribute("type") ?? "normal",
-    body: body?.textContent ?? null,
+    body: parsedReply.body,
     originId: originId?.getAttribute("id") ?? null,
     stanzaIds,
     markable: isMarkable(root),
+    reply: parsedReply.reply,
   };
 }
