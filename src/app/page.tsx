@@ -36,12 +36,18 @@ export default function Home() {
 
   const [recipient, setRecipient] = useState("");
 
+  const historyLoadingRef = useRef(false);
+  const historyCursorRef = useRef<string | null>(null);
+  const hasMoreHistoryRef = useRef(true);
+
   function connect({ username, password, recipient }: ConnectCredentials) {
     clientRef.current?.disconnect();
 
     setRecipient(recipient);
     setMessages([]);
     setTypingUsers(new Set());
+
+    resetPagination();
 
     setHistoryCursor(null);
     setHasMoreHistory(true);
@@ -66,15 +72,11 @@ export default function Home() {
         setMessages([]);
         setTypingUsers(new Set());
 
-        setHistoryCursor(null);
-        setHasMoreHistory(true);
-        setLoadingHistory(false);
+        resetPagination();
       }
     };
 
     client.onOnline = (jid) => {
-      console.log("Online:", jid);
-
       setJid(jid);
 
       void discoverServices(client);
@@ -231,20 +233,27 @@ export default function Home() {
     };
   }, []);
 
-  async function loadHistory(client: XMPPClient, recipient: string) {
+  async function loadHistory(
+    client: XMPPClient,
+    recipient: string,
+    before?: string,
+  ) {
     if (!client.isOnline || !client.jid) return;
+    if (historyLoadingRef.current) return;
+    if (before && !hasMoreHistoryRef.current) return;
 
     const myJid = client.jid;
 
-    try {
-      setLoadingHistory(true);
+    historyLoadingRef.current = true;
+    setLoadingHistory(true);
 
+    try {
       const result = await client.getHistory({
         withJid: recipient,
         max: 20,
+        before,
       });
 
-      // Ignore results belonging to an old connection.
       if (clientRef.current !== client || !client.isOnline) {
         return;
       }
@@ -255,9 +264,14 @@ export default function Home() {
 
       setMessages((previous) => mergeMessages(previous, history));
 
-      setHistoryCursor(result.first);
+      const hasMore =
+        !result.complete && result.first !== null && result.first !== before;
 
-      setHasMoreHistory(!result.complete && result.first !== null);
+      historyCursorRef.current = result.first;
+      hasMoreHistoryRef.current = hasMore;
+
+      setHistoryCursor(result.first);
+      setHasMoreHistory(hasMore);
 
       console.log("History loaded:", {
         retrieved: result.messages.length,
@@ -266,6 +280,7 @@ export default function Home() {
         first: result.first,
         last: result.last,
         complete: result.complete,
+        hasMore,
       });
     } catch (error) {
       if (clientRef.current === client) {
@@ -273,9 +288,33 @@ export default function Home() {
       }
     } finally {
       if (clientRef.current === client) {
+        historyLoadingRef.current = false;
         setLoadingHistory(false);
       }
     }
+  }
+
+  function loadOlderMessages() {
+    const client = clientRef.current;
+    const cursor = historyCursorRef.current;
+
+    if (!client?.isOnline) return;
+    if (!recipient) return;
+    if (!cursor) return;
+    if (historyLoadingRef.current) return;
+    if (!hasMoreHistoryRef.current) return;
+
+    void loadHistory(client, recipient, cursor);
+  }
+
+  function resetPagination() {
+    historyLoadingRef.current = false;
+    historyCursorRef.current = null;
+    hasMoreHistoryRef.current = true;
+
+    setHistoryCursor(null);
+    setHasMoreHistory(true);
+    setLoadingHistory(false);
   }
 
   return (
@@ -302,25 +341,25 @@ export default function Home() {
         Disconnect
       </button>
 
-      <div className="flex w-full max-w-lg flex-col gap-2">
-        <div className="flex items-center justify-between text-sm text-gray-500">
-          <span>{messages.length} messages</span>
+      {status === "online" && (
+        <>
+          <div className="flex w-full max-w-lg items-center justify-between text-sm text-gray-500">
+            <span>{messages.length} messages</span>
 
-          {loadingHistory && <span>Loading history...</span>}
-
-          {!loadingHistory && status === "online" && (
             <span>
-              {hasMoreHistory && historyCursor
-                ? "Older messages available"
-                : !hasMoreHistory
-                  ? "Beginning of conversation"
-                  : ""}
+              {historyCursor && hasMoreHistory ? "More history available" : ""}
             </span>
-          )}
-        </div>
+          </div>
 
-        <MessageList messages={messages} />
-      </div>
+          <MessageList
+            key={jid}
+            messages={messages}
+            loadingHistory={loadingHistory}
+            hasMoreHistory={hasMoreHistory}
+            onLoadOlder={loadOlderMessages}
+          />
+        </>
+      )}
 
       <div
         aria-live="polite"
@@ -337,21 +376,6 @@ export default function Home() {
         onChatState={handleChatState}
         disabled={status !== "online"}
       />
-
-      <button
-        type="button"
-        onClick={() => {
-          const client = clientRef.current;
-
-          if (client) {
-            void loadHistory(client, recipient);
-          }
-        }}
-        disabled={loadingHistory || status !== "online"}
-        className="cursor-pointer rounded bg-purple-600 px-4 py-2 text-white"
-      >
-        Reload history
-      </button>
     </main>
   );
 }
