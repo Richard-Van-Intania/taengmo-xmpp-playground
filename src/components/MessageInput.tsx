@@ -64,7 +64,7 @@ export default function MessageInput({
 
     timerRef.current = setTimeout(() => {
       stopTyping();
-    }, 5000);
+    }, 10000);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -124,7 +124,6 @@ export default function MessageInput({
           aria-label="Message"
           value={message}
           onChange={(event) => handleMessageChange(event.target.value)}
-          onBlur={stopTyping}
           disabled={disabled}
           required
           className="min-w-0 flex-1 rounded-lg border border-gray-300 px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500 dark:border-neutral-700"
