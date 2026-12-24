@@ -1,3 +1,4 @@
+import { isMarkable } from "./markers";
 import { NS } from "./namespaces";
 
 export type MessageType =
@@ -20,6 +21,7 @@ export interface ChatMessage {
   body: string | null;
   originId: string | null;
   stanzaIds: StanzaId[];
+  markable: boolean;
 }
 
 export interface SendMessageOptions {
@@ -53,17 +55,23 @@ export function sendMessage(
   message.appendChild(body);
 
   if ((options.type ?? "chat") === "chat") {
-    // XEP-0085 — Chat State Notifications
+    // XEP-0085 — Chat states
 
     const active = document.createElementNS(NS.CHAT_STATES, "active");
 
     message.appendChild(active);
 
-    // XEP-0184 — Delivery Receipts
+    // XEP-0184 — Delivery receipts
 
     const request = document.createElementNS(NS.RECEIPTS, "request");
 
     message.appendChild(request);
+
+    // XEP-0333 — Displayed markers
+
+    const markable = document.createElementNS(NS.MARKERS, "markable");
+
+    message.appendChild(markable);
   }
 
   message.appendChild(originId);
@@ -109,5 +117,6 @@ export function parseMessage(root: Element): ChatMessage {
     body: body?.textContent ?? null,
     originId: originId?.getAttribute("id") ?? null,
     stanzaIds,
+    markable: isMarkable(root),
   };
 }

@@ -14,6 +14,11 @@ import {
 import { IQManager } from "./iq";
 import { MAMManager, type MAMQueryOptions, type MAMResult } from "./mam";
 import {
+  type DisplayedMarker,
+  parseDisplayedMarker,
+  sendDisplayedMarker,
+} from "./markers";
+import {
   type ChatMessage,
   parseMessage,
   type SendMessageOptions,
@@ -50,6 +55,7 @@ export interface XMPPClientOptions {
   username: string;
   password: string;
   sendReceipts?: boolean;
+  sendDisplayedMarkers?: boolean;
 }
 
 export class XMPPClient {
@@ -82,6 +88,8 @@ export class XMPPClient {
   public onChatState?: (notification: ChatStateNotification) => void;
 
   public onReceipt?: (receipt: DeliveryReceipt) => void;
+
+  public onDisplayed?: (marker: DisplayedMarker) => void;
 
   constructor(options: XMPPClientOptions) {
     this.options = options;
@@ -259,7 +267,16 @@ export class XMPPClient {
           break;
         }
 
-        // XEP-0184 — Incoming delivery receipts
+        // XEP-0333 — Displayed markers
+
+        const displayed = parseDisplayedMarker(root);
+
+        if (displayed) {
+          this.onDisplayed?.(displayed);
+          break;
+        }
+
+        // XEP-0184 — Delivery receipts
 
         const receipt = parseReceipt(root);
 
@@ -499,5 +516,19 @@ export class XMPPClient {
     }
 
     return this.mam.query(options);
+  }
+
+  public markDisplayed(to: string, messageId: string): boolean {
+    if (
+      !this.socket ||
+      !this.isOnline ||
+      this.options.sendDisplayedMarkers !== true
+    ) {
+      return false;
+    }
+
+    sendDisplayedMarker(this.socket, to, messageId);
+
+    return true;
   }
 }

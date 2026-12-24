@@ -5,6 +5,7 @@ export * from "./conversation";
 export * from "./discovery";
 export * from "./iq";
 export * from "./mam";
+export * from "./markers";
 export * from "./message";
 export * from "./namespaces";
 export * from "./presence";
