@@ -144,7 +144,7 @@ export default function FileUpload({ service, disabled = false, onUpload }: File
 
       {file && (
         <div className="flex flex-col gap-3 rounded-xl border border-gray-200 p-3 dark:border-neutral-700">
-          {preview && <Image src={preview} alt={file.name} className="max-h-48 rounded-lg object-contain" />}
+          {preview && <Image src={preview} alt={file.name} className="max-h-48 rounded-lg object-contain" height={192} width={256} />}
 
           <div>
             <p className="truncate text-sm font-medium">{file.name}</p>
