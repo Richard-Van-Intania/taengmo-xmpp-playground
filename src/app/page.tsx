@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import ConnectDialog, { type ConnectCredentials } from "@/components/ConnectDialog";
+import FileUpload from "@/components/FileUpload";
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
+import type { UploadService } from "@/xmpp";
 import {
   applyCorrection,
   applyCorrectionsToMessages,
@@ -61,6 +63,8 @@ export default function Home() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
 
+  const [uploadService, setUploadService] = useState<UploadService | null>(null);
+
   const displayedMessages = useMemo(() => {
     return applyCorrectionsToMessages(messages, corrections);
   }, [messages, corrections]);
@@ -80,6 +84,7 @@ export default function Home() {
     resetPagination();
     resetReactions();
     resetCorrections();
+    setUploadService(null);
 
     setHistoryCursor(null);
     setHasMoreHistory(true);
@@ -110,6 +115,7 @@ export default function Home() {
         resetPagination();
         resetReactions();
         resetCorrections();
+        setUploadService(null);
       }
     };
 
@@ -242,9 +248,14 @@ export default function Home() {
             jid: service.jid,
             features: info.features,
             identities: info.identities,
+            maxFileSize: info.maxFileSize,
           };
         }),
       );
+
+      if (clientRef.current !== client || !client.isOnline) {
+        return;
+      }
 
       for (const result of results) {
         if (result.status === "rejected") {
@@ -255,7 +266,14 @@ export default function Home() {
         const service = result.value;
 
         if (service.features.has(NS.UPLOAD)) {
-          console.log("Upload service:", service.jid);
+          const upload: UploadService = {
+            jid: service.jid,
+            maxFileSize: service.maxFileSize,
+          };
+
+          setUploadService(upload);
+
+          console.log("Upload service discovered:", upload);
         }
 
         if (service.features.has(NS.MUC)) {
@@ -628,6 +646,63 @@ export default function Home() {
     setEditingId(null);
   }
 
+  async function handleUploadFile(file: File, onProgress: (progress: number) => void, signal: AbortSignal): Promise<void> {
+    const client = clientRef.current;
+
+    if (!client?.isOnline || !client.jid || !recipient || !uploadService) {
+      throw new Error("Upload service unavailable");
+    }
+
+    const uploaded = await client.uploadFile({
+      file,
+      service: uploadService,
+      onProgress,
+      signal,
+    });
+
+    signal.throwIfAborted();
+
+    if (clientRef.current !== client || !client.isOnline || !client.jid) {
+      throw new Error("Connection changed during upload");
+    }
+
+    const id = client.sendMessage({
+      to: recipient,
+      body: uploaded.url,
+      attachmentUrl: uploaded.url,
+    });
+
+    const outgoing: ConversationMessage = {
+      id,
+      protocolId: id,
+      archiveId: null,
+      originId: id,
+      from: getBareJid(client.jid),
+      to: recipient,
+      body: uploaded.url,
+      timestamp: new Date(),
+      isMine: true,
+      deliveryStatus: "sent",
+      markable: true,
+      noStore: false,
+
+      reply: null,
+      replyTargetId: id,
+
+      editedAt: null,
+      lastCorrectionId: null,
+    };
+
+    setMessages((previous) => mergeMessages(previous, [outgoing]));
+
+    console.log("Attachment sent:", {
+      id,
+      filename: uploaded.filename,
+      size: uploaded.size,
+      contentType: uploaded.contentType,
+    });
+  }
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -691,6 +766,8 @@ export default function Home() {
           </button>
         </div>
       )}
+
+      <FileUpload key={jid ?? "offline"} service={uploadService} onUpload={handleUploadFile} disabled={status !== "online" || editingId !== null || replyTo !== null} />
 
       <MessageInput key={jid ?? "offline"} onSend={handleSendMessage} onChatState={handleChatState} disabled={status !== "online" || editingId !== null} />
     </main>
