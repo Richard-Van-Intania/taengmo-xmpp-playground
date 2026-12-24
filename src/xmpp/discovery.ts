@@ -16,6 +16,37 @@ export interface DiscoItem {
 export interface DiscoInfo {
   identities: DiscoIdentity[];
   features: Set<string>;
+  maxFileSize: number | null;
+}
+
+function parseMaxFileSize(query: Element): number | null {
+  const forms = Array.from(query.getElementsByTagNameNS(NS.DATA_FORMS, "x"));
+
+  for (const form of forms) {
+    const fields = Array.from(form.getElementsByTagNameNS(NS.DATA_FORMS, "field"));
+
+    function getField(name: string) {
+      const field = fields.find((element) => element.getAttribute("var") === name);
+
+      return field?.getElementsByTagNameNS(NS.DATA_FORMS, "value")[0]?.textContent;
+    }
+
+    if (getField("FORM_TYPE") !== NS.UPLOAD) {
+      continue;
+    }
+
+    const value = getField("max-file-size");
+
+    if (!value) continue;
+
+    const size = Number(value);
+
+    if (Number.isSafeInteger(size) && size >= 0) {
+      return size;
+    }
+  }
+
+  return null;
 }
 
 export async function discoverInfo(iq: IQManager, to: string, node?: string): Promise<DiscoInfo> {
@@ -77,6 +108,7 @@ export async function discoverInfo(iq: IQManager, to: string, node?: string): Pr
   return {
     identities,
     features,
+    maxFileSize: parseMaxFileSize(result),
   };
 }
 
