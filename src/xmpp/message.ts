@@ -1,3 +1,4 @@
+import { appendCorrection, parseCorrection } from "./correction";
 import { isMarkable } from "./markers";
 import { NS } from "./namespaces";
 import { type MessageReaction, parseReactions } from "./reactions";
@@ -33,6 +34,8 @@ export interface ChatMessage {
   reply: MessageReply | null;
   reaction: MessageReaction | null;
   noStore: boolean;
+  replaceId: string | null;
+  delayStamp: string | null;
 }
 
 export interface SendMessageOptions {
@@ -40,6 +43,8 @@ export interface SendMessageOptions {
   body: string;
   type?: MessageType;
   reply?: ReplyTarget;
+  replaceId?: string;
+  noStore?: boolean;
 }
 
 export function sendMessage(
@@ -92,6 +97,20 @@ export function sendMessage(
 
   if (options.reply) {
     appendReply(message, options.reply, fallbackText);
+  }
+
+  // XEP-0308 — Last Message Correction
+
+  if (options.replaceId) {
+    appendCorrection(message, options.replaceId);
+  }
+
+  // Preserve no-store behavior when applicable.
+
+  if (options.noStore) {
+    const hint = document.createElementNS(NS.HINTS, "no-store");
+
+    message.appendChild(hint);
   }
 
   // XEP-0359 — Origin ID
@@ -154,5 +173,15 @@ export function parseMessage(root: Element): ChatMessage {
       (element) =>
         element.namespaceURI === NS.HINTS && element.localName === "no-store",
     ),
+
+    replaceId: parseCorrection(root),
+
+    delayStamp:
+      children
+        .find(
+          (element) =>
+            element.namespaceURI === NS.DELAY && element.localName === "delay",
+        )
+        ?.getAttribute("stamp") ?? null,
   };
 }

@@ -6,6 +6,7 @@ export type DeliveryStatus = "sent" | "delivered" | "read";
 
 export interface ConversationMessage {
   id: string;
+  protocolId: string | null;
   archiveId: string | null;
   originId: string | null;
   from: string;
@@ -18,6 +19,9 @@ export interface ConversationMessage {
   reply: MessageReply | null;
   replyTargetId: string | null;
   noStore: boolean;
+
+  editedAt: Date | null;
+  lastCorrectionId: string | null;
 }
 
 export function getBareJid(jid: string): string {
@@ -32,7 +36,8 @@ export function normalizeMessage(
     message.type !== "chat" ||
     !message.body ||
     !message.from ||
-    message.reaction
+    message.reaction ||
+    message.replaceId
   ) {
     return null;
   }
@@ -50,6 +55,7 @@ export function normalizeMessage(
   return {
     id: message.id ?? message.originId ?? archiveId ?? crypto.randomUUID(),
 
+    protocolId: message.id,
     archiveId,
     originId: message.originId,
     from,
@@ -63,9 +69,11 @@ export function normalizeMessage(
       message.markable && message.id !== null && !("archiveId" in message),
 
     reply: message.reply,
-
     replyTargetId: message.originId ?? message.id,
     noStore: message.noStore,
+
+    editedAt: null,
+    lastCorrectionId: null,
   };
 }
 
