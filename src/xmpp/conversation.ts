@@ -1,0 +1,114 @@
+import type { ArchivedMessage } from "./mam";
+import type { ChatMessage } from "./message";
+
+export interface ConversationMessage {
+  id: string;
+  archiveId: string | null;
+  originId: string | null;
+  from: string;
+  to: string;
+  body: string;
+  timestamp: Date;
+  isMine: boolean;
+}
+
+export function getBareJid(jid: string): string {
+  return jid.split("/")[0];
+}
+
+export function normalizeMessage(
+  message: ChatMessage | ArchivedMessage,
+  myJid: string,
+): ConversationMessage | null {
+  if (message.type !== "chat" || !message.body || !message.from) {
+    return null;
+  }
+
+  const myBareJid = getBareJid(myJid);
+  const from = getBareJid(message.from);
+
+  const archiveId =
+    "archiveId" in message
+      ? message.archiveId
+      : (message.stanzaIds.find((item) => item.by === myBareJid)?.id ?? null);
+
+  const timestamp = "timestamp" in message ? message.timestamp : new Date();
+
+  return {
+    id: message.id ?? message.originId ?? archiveId ?? crypto.randomUUID(),
+    archiveId,
+    originId: message.originId,
+    from,
+    to: getBareJid(message.to ?? myBareJid),
+    body: message.body,
+    timestamp,
+    isMine: from === myBareJid,
+  };
+}
+
+export function mergeMessages(
+  previous: ConversationMessage[],
+  incoming: ConversationMessage[],
+): ConversationMessage[] {
+  const messages = [...previous];
+
+  const archiveIndex = new Map<string, number>();
+  const originIndex = new Map<string, number>();
+  const messageIndex = new Map<string, number>();
+
+  function register(message: ConversationMessage, index: number) {
+    if (message.archiveId) {
+      archiveIndex.set(message.archiveId, index);
+    }
+
+    if (message.originId) {
+      originIndex.set(JSON.stringify([message.from, message.originId]), index);
+    }
+
+    messageIndex.set(JSON.stringify([message.from, message.id]), index);
+  }
+
+  messages.forEach(register);
+
+  for (const message of incoming) {
+    const archiveMatch = message.archiveId
+      ? archiveIndex.get(message.archiveId)
+      : undefined;
+
+    const originMatch = message.originId
+      ? originIndex.get(JSON.stringify([message.from, message.originId]))
+      : undefined;
+
+    const idMatch = messageIndex.get(
+      JSON.stringify([message.from, message.id]),
+    );
+
+    const index = archiveMatch ?? originMatch ?? idMatch;
+
+    if (
+      index !== undefined &&
+      !(
+        messages[index].archiveId &&
+        message.archiveId &&
+        messages[index].archiveId !== message.archiveId
+      )
+    ) {
+      const existing = messages[index];
+
+      messages[index] = {
+        ...existing,
+        archiveId: message.archiveId ?? existing.archiveId,
+        originId: message.originId ?? existing.originId,
+        timestamp: message.archiveId ? message.timestamp : existing.timestamp,
+      };
+
+      register(messages[index], index);
+    } else {
+      const newIndex = messages.push(message) - 1;
+
+      register(message, newIndex);
+    }
+  }
+
+  return messages.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+}

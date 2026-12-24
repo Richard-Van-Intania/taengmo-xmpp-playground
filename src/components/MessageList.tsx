@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import type { ConversationMessage } from "@/xmpp";
 
 export interface UIMessage {
   id: string;
@@ -12,7 +13,7 @@ export interface UIMessage {
 }
 
 interface MessageListProps {
-  messages: UIMessage[];
+  messages: ConversationMessage[];
 }
 
 export default function MessageList({ messages }: MessageListProps) {
@@ -37,7 +38,11 @@ export default function MessageList({ messages }: MessageListProps) {
 
       {messages.map((message) => (
         <div
-          key={message.id}
+          key={
+            message.archiveId
+              ? `archive:${message.archiveId}`
+              : JSON.stringify([message.from, message.id])
+          }
           className={`flex flex-col gap-1 ${
             message.isMine ? "items-end" : "items-start"
           }`}
