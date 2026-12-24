@@ -17,6 +17,7 @@ export interface ConversationMessage {
   markable: boolean;
   reply: MessageReply | null;
   replyTargetId: string | null;
+  noStore: boolean;
 }
 
 export function getBareJid(jid: string): string {
@@ -27,7 +28,12 @@ export function normalizeMessage(
   message: ChatMessage | ArchivedMessage,
   myJid: string,
 ): ConversationMessage | null {
-  if (message.type !== "chat" || !message.body || !message.from) {
+  if (
+    message.type !== "chat" ||
+    !message.body ||
+    !message.from ||
+    message.reaction
+  ) {
     return null;
   }
 
@@ -59,6 +65,7 @@ export function normalizeMessage(
     reply: message.reply,
 
     replyTargetId: message.originId ?? message.id,
+    noStore: message.noStore,
   };
 }
 
