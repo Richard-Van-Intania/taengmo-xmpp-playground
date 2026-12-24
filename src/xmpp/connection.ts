@@ -32,6 +32,7 @@ import {
   sendPresence,
   sendUnavailablePresence,
 } from "./presence";
+import { type ReactionUpdate, sendReactions } from "./reactions";
 import {
   type DeliveryReceipt,
   parseReceipt,
@@ -90,6 +91,8 @@ export class XMPPClient {
   public onReceipt?: (receipt: DeliveryReceipt) => void;
 
   public onDisplayed?: (marker: DisplayedMarker) => void;
+
+  public onReaction?: (reaction: ReactionUpdate) => void;
 
   constructor(options: XMPPClientOptions) {
     this.options = options;
@@ -299,6 +302,34 @@ export class XMPPClient {
         // Parse normal messages
 
         const message = parseMessage(root);
+
+        // XEP-0444 — Message reactions
+
+        if (message.type === "chat" && message.reaction && message.from) {
+          const delay = Array.from(root.children).find(
+            (element) =>
+              element.namespaceURI === NS.DELAY &&
+              element.localName === "delay",
+          );
+
+          const stamp = delay?.getAttribute("stamp");
+
+          const timestamp = stamp ? new Date(stamp) : new Date();
+
+          if (Number.isNaN(timestamp.getTime())) {
+            break;
+          }
+
+          this.onReaction?.({
+            messageId: message.reaction.messageId,
+            emojis: message.reaction.emojis,
+            from: message.from.split("/")[0],
+            eventId: message.originId ?? message.id ?? crypto.randomUUID(),
+            timestamp,
+          });
+
+          break;
+        }
 
         // XEP-0184 — Automatically acknowledge delivery
 
@@ -530,5 +561,18 @@ export class XMPPClient {
     sendDisplayedMarker(this.socket, to, messageId);
 
     return true;
+  }
+
+  public sendReactions(
+    to: string,
+    messageId: string,
+    emojis: string[],
+    store = true,
+  ): string {
+    if (!this.socket || !this.isOnline) {
+      throw new Error("XMPP client is offline");
+    }
+
+    return sendReactions(this.socket, to, messageId, emojis, store);
   }
 }
