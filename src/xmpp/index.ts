@@ -14,4 +14,5 @@ export * from "./presence";
 export * from "./reactions";
 export * from "./receipts";
 export * from "./reply";
+export * from "./stream-management";
 export * from "./upload";
