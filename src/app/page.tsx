@@ -65,6 +65,11 @@ export default function Home() {
 
   const [uploadService, setUploadService] = useState<UploadService | null>(null);
 
+  const [reconnectInfo, setReconnectInfo] = useState<{
+    attempt: number;
+    delay: number;
+  } | null>(null);
+
   const displayedMessages = useMemo(() => {
     return applyCorrectionsToMessages(messages, corrections);
   }, [messages, corrections]);
@@ -95,8 +100,6 @@ export default function Home() {
       domain: "localhost",
       username,
       password,
-      sendReceipts: true,
-      sendDisplayedMarkers: true,
 
       autoReconnect: true,
       reconnectInitialDelay: 1000,
@@ -107,20 +110,18 @@ export default function Home() {
     clientRef.current = client;
 
     client.onStatusChange = (status) => {
+      if (clientRef.current !== client) return;
+
       console.log("Status:", status);
 
       setStatus(status);
 
+      if (status === "online" || status === "disconnected" || status === "error") {
+        setReconnectInfo(null);
+      }
+
       if (status === "disconnected" || status === "error") {
         setJid(null);
-        setMessages([]);
-        setTypingUsers(new Set());
-        setReplyTo(null);
-
-        resetPagination();
-        resetReactions();
-        resetCorrections();
-        setUploadService(null);
       }
     };
 
@@ -300,6 +301,14 @@ export default function Home() {
       if (!incoming) return;
 
       setMessages((previous) => mergeMessages(previous, [incoming]));
+    };
+
+    client.onReconnecting = (info) => {
+      if (clientRef.current !== client) return;
+
+      console.log("Reconnecting:", info);
+
+      setReconnectInfo(info);
     };
 
     client.openConnection();
@@ -792,6 +801,16 @@ export default function Home() {
 
       <p>Status: {status}</p>
 
+      {status === "reconnecting" && reconnectInfo && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <p className="font-semibold">Connection lost</p>
+
+          <p>
+            Reconnecting in {(reconnectInfo.delay / 1000).toFixed(1)} seconds. Attempt #{reconnectInfo.attempt}
+          </p>
+        </div>
+      )}
+
       <p>JID: {jid ?? "-"}</p>
 
       <p>Recipient: {recipient || "-"}</p>
@@ -876,6 +895,12 @@ export default function Home() {
       >
         Inspect Stream Management
       </button>
+
+      {process.env.NODE_ENV === "development" && (
+        <button type="button" disabled={status !== "online"} onClick={() => clientRef.current?.simulateNetworkFailure()} className="cursor-pointer rounded bg-orange-600 px-4 py-2 text-white disabled:opacity-50">
+          Simulate Network Failure
+        </button>
+      )}
     </main>
   );
 }

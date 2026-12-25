@@ -121,7 +121,7 @@ export class XMPPClient {
     this.onStatusChange?.(status);
   }
 
-  public openConnection(): void {
+  private openConnection(): void {
     if (this.socket) return;
 
     this.setStatus("connecting");
@@ -134,8 +134,14 @@ export class XMPPClient {
       this.sm = sm;
       this.smSupported = false;
     } catch (error) {
-      this.setStatus("error");
       this.onError?.(error instanceof Error ? error : new Error(String(error)));
+
+      if (this.canReconnect()) {
+        this.scheduleReconnect();
+      } else {
+        this.setStatus("error");
+      }
+
       return;
     }
 
@@ -149,6 +155,7 @@ export class XMPPClient {
       if (this.socket !== socket) return;
 
       if (socket.protocol !== "xmpp") {
+        this.reconnectBlocked = true;
         this.fail(new Error("XMPP subprotocol not negotiated"));
         return;
       }
@@ -164,23 +171,42 @@ export class XMPPClient {
       void this.handleStanza(event.data, socket, iq).catch((error) => {
         if (this.socket !== socket) return;
 
-        this.fail(error instanceof Error ? error : new Error(String(error)));
+        if (this.manualDisconnect) return;
+
+        console.error("XMPP processing error:", error);
+
+        this.onError?.(error instanceof Error ? error : new Error(String(error)));
+
+        socket.close(4000, "XMPP processing error");
       });
     };
 
     socket.onerror = () => {
       if (this.socket !== socket) return;
 
-      this.fail(new Error("WebSocket connection error"));
+      console.warn("WebSocket transport error:", {
+        readyState: socket.readyState,
+      });
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
+      const current = this.socket === socket;
+
       iq.clear();
 
-      if (this.socket !== socket) return;
+      if (!current) return;
+
+      console.log("WebSocket closed:", {
+        code: event.code,
+        reason: event.reason,
+        wasClean: event.wasClean,
+        manualDisconnect: this.manualDisconnect,
+      });
 
       this.socket = null;
+
       this.iq = null;
+
       this._jid = null;
 
       this.lastChatStates.clear();
@@ -191,13 +217,39 @@ export class XMPPClient {
 
       this._carbonsEnabled = false;
 
-      this.sm?.reset();
+      // Preserve the last resumable session.
+      if (!this.manualDisconnect && !this.reconnectBlocked && this.sm?.enabled && this.sm.resumable) {
+        this.clearPreviousStreamManagement();
+
+        this.previousSm = this.sm;
+        this.previousSmDisconnectedAt = Date.now();
+
+        console.log("Previous SM session preserved:", {
+          pending: this.sm.info.pending,
+          received: this.sm.info.received,
+          acknowledged: this.sm.info.acknowledged,
+          max: this.sm.info.max,
+        });
+      } else {
+        this.sm?.reset();
+      }
+
       this.sm = null;
       this.smSupported = false;
 
-      if (this._status !== "error") {
+      if (this.manualDisconnect) {
         this.setStatus("disconnected");
+        return;
       }
+
+      if (this.canReconnect()) {
+        this.scheduleReconnect();
+        return;
+      }
+
+      this.clearPreviousStreamManagement();
+
+      this.setStatus("error");
     };
   }
 
@@ -268,9 +320,13 @@ export class XMPPClient {
       }
 
       case "failure": {
-        if (root.namespaceURI !== NS.SASL) break;
+        if (root.namespaceURI === NS.SASL) {
+          this.reconnectBlocked = true;
 
-        throw new Error("XMPP authentication failed");
+          throw new Error("Authentication failed");
+        }
+
+        break;
       }
 
       case "presence": {
@@ -507,6 +563,26 @@ export class XMPPClient {
 
     sendPresence(socket);
 
+    const recovered = this.reconnectAttempts > 0;
+
+    this.connectedBefore = true;
+
+    this.reconnectAttempts = 0;
+
+    this.clearReconnectTimer();
+
+    if (recovered) {
+      console.log("Successfully reconnected");
+
+      // Step 18C currently performs a fresh login.
+      // Step 18D will attempt session resumption first.
+      if (this.previousSm?.info.pending) {
+        console.warn("Previous unacknowledged stanzas:", this.previousSm.info.pending);
+      }
+
+      this.clearPreviousStreamManagement();
+    }
+
     this.setStatus("online");
 
     this.onOnline?.(jid);
@@ -578,16 +654,26 @@ export class XMPPClient {
   }
 
   public disconnect(): void {
+    this.manualDisconnect = true;
+    this.reconnectBlocked = true;
+
+    this.clearReconnectTimer();
+
+    this.reconnectAttempts = 0;
+    this.connectedBefore = false;
+
     const socket = this.socket;
 
-    if (!socket) return;
+    if (socket?.readyState === WebSocket.OPEN) {
+      try {
+        if (this.isOnline) {
+          sendUnavailablePresence(socket);
+        }
 
-    if (socket.readyState === WebSocket.OPEN) {
-      if (this.isOnline) {
-        sendUnavailablePresence(socket);
+        socket.send(`<close xmlns="${NS.FRAMING}"/>`);
+      } catch (error) {
+        console.warn("Graceful disconnect failed:", error);
       }
-
-      socket.send(`<close xmlns="${NS.FRAMING}"/>`);
     }
 
     this.socket = null;
@@ -596,10 +682,6 @@ export class XMPPClient {
     this.iq = null;
 
     this._jid = null;
-
-    socket.close(1000, "User disconnected");
-
-    this.setStatus("disconnected");
 
     this.lastChatStates.clear();
     this.chatStatePeers.clear();
@@ -612,6 +694,14 @@ export class XMPPClient {
     this.sm?.reset();
     this.sm = null;
     this.smSupported = false;
+
+    this.clearPreviousStreamManagement();
+
+    if (socket && socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) {
+      socket.close(1000, "User disconnected");
+    }
+
+    this.setStatus("disconnected");
   }
 
   public sendChatState(to: string, state: ChatState): void {
@@ -784,5 +874,19 @@ export class XMPPClient {
     this.clearPreviousStreamManagement();
 
     this.openConnection();
+  }
+
+  public simulateNetworkFailure(): void {
+    if (process.env.NODE_ENV !== "development") {
+      return;
+    }
+
+    if (!this.socket || !this.isOnline) {
+      return;
+    }
+
+    console.warn("Simulating network interruption");
+
+    this.socket.close(4001, "Simulated network failure");
   }
 }
