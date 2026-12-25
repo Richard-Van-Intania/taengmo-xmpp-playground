@@ -11,6 +11,7 @@ import { NS } from "./namespaces";
 import { type Presence, type PresenceOptions, parsePresence, sendPresence, sendUnavailablePresence } from "./presence";
 import { type ReactionUpdate, sendReactions } from "./reactions";
 import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
+import { createManagedSocket, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "online" | "error";
@@ -43,6 +44,10 @@ export class XMPPClient {
 
   private _carbonsEnabled = false;
 
+  private sm: StreamManagement | null = null;
+
+  private smSupported = false;
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -67,6 +72,10 @@ export class XMPPClient {
 
   constructor(options: XMPPClientOptions) {
     this.options = options;
+  }
+
+  get streamManagement(): StreamManagementInfo | null {
+    return this.sm?.info ?? null;
   }
 
   get status(): ConnectionStatus {
@@ -99,7 +108,10 @@ export class XMPPClient {
     let socket: WebSocket;
 
     try {
-      socket = new WebSocket(this.options.url, "xmpp");
+      const { socket: sk, sm } = createManagedSocket(this.options.url);
+      socket = sk;
+      this.sm = sm;
+      this.smSupported = false;
     } catch (error) {
       this.setStatus("error");
       this.onError?.(error instanceof Error ? error : new Error(String(error)));
@@ -150,15 +162,21 @@ export class XMPPClient {
       this.iq = null;
       this._jid = null;
 
-      if (this._status !== "error") {
-        this.setStatus("disconnected");
-      }
-
       this.lastChatStates.clear();
       this.chatStatePeers.clear();
 
       this.mam?.clear();
       this.mam = null;
+
+      this._carbonsEnabled = false;
+
+      this.sm?.reset();
+      this.sm = null;
+      this.smSupported = false;
+
+      if (this._status !== "error") {
+        this.setStatus("disconnected");
+      }
     };
   }
 
@@ -172,16 +190,31 @@ export class XMPPClient {
   }
 
   private async handleStanza(data: string, socket: WebSocket, iq: IQManager): Promise<void> {
-    const parser = new DOMParser();
+    if (socket !== this.socket) return;
 
-    const xml = parser.parseFromString(data, "application/xml");
+    const doc = new DOMParser().parseFromString(data, "application/xml");
 
-    const root = xml.documentElement;
+    const root = doc.documentElement;
 
     if (root.localName === "parsererror") {
-      throw new Error("Invalid XMPP XML");
+      throw new Error("Invalid incoming XMPP XML");
     }
 
+    const sm = this.sm;
+
+    if (sm?.handle(root)) return;
+
+    // Capture whether this stanza arrived under SM.
+    const shouldCount = sm?.enabled ?? false;
+
+    await this.processStanza(data, root, socket, iq);
+
+    if (shouldCount && this.socket === socket) {
+      sm?.trackIncoming(root);
+    }
+  }
+
+  private async processStanza(data: string, root: Element, socket: WebSocket, iq: IQManager): Promise<void> {
     if (iq.handleResponse(root)) {
       return;
     }
@@ -403,6 +436,10 @@ export class XMPPClient {
 
     if (this._status !== "authenticated") return;
 
+    this.smSupported = Array.from(root.children).some((child) => child.localName === "sm" && child.namespaceURI === NS.SM);
+
+    console.log("SM supported:", this.smSupported);
+
     const bind = root.getElementsByTagNameNS(NS.BIND, "bind");
 
     if (bind.length === 0) {
@@ -418,6 +455,14 @@ export class XMPPClient {
     this._jid = jid;
 
     this.mam = new MAMManager(iq, jid);
+
+    if (this.smSupported && this.sm) {
+      const enabled = await this.sm.enable();
+
+      if (this.socket !== socket) return;
+
+      console.log("Stream Management enabled:", enabled);
+    }
 
     try {
       await enableCarbons(iq, jid);
@@ -542,6 +587,10 @@ export class XMPPClient {
     this.mam = null;
 
     this._carbonsEnabled = false;
+
+    this.sm?.reset();
+    this.sm = null;
+    this.smSupported = false;
   }
 
   public sendChatState(to: string, state: ChatState): void {
