@@ -102,9 +102,13 @@ export default function Home() {
       password,
 
       autoReconnect: true,
+
       reconnectInitialDelay: 1000,
       reconnectMaxDelay: 30000,
       maxReconnectAttempts: Infinity,
+
+      smMaxPending: 1000,
+      smAckTimeout: 30000,
     });
 
     clientRef.current = client;
