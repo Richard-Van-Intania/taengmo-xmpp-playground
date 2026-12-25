@@ -243,6 +243,8 @@ export class XMPPClient {
       this.socket = null;
       this.iq = null;
 
+      this.sm?.suspend();
+
       // Preserve resumable session before clearing JID.
       if (!this.manualDisconnect && !this.reconnectBlocked && this.sm?.enabled && this.sm.resumable && this._jid) {
         this.clearPreviousStreamManagement();
