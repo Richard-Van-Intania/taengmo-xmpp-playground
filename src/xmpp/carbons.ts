@@ -7,6 +7,7 @@ export type CarbonDirection = "sent" | "received";
 export interface CarbonMessage {
   direction: CarbonDirection;
   message: ChatMessage;
+  element: Element;
 }
 
 export async function enableCarbons(iq: IQManager, jid: string): Promise<void> {
@@ -86,5 +87,6 @@ export function parseCarbonMessage(root: Element, myJid: string): CarbonMessage 
   return {
     direction,
     message,
+    element: inner,
   };
 }
