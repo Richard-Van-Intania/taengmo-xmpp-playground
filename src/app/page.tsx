@@ -237,6 +237,14 @@ export default function Home() {
         to: message.to,
       });
 
+      console.log("Carbon debug:", {
+        direction,
+        id: message.id,
+        reaction: message.reaction,
+        replaceId: message.replaceId,
+        body: message.body,
+      });
+
       const incoming = normalizeMessage(message, client.jid);
 
       if (!incoming) return;
