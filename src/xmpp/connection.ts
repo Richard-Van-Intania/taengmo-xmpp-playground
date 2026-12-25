@@ -28,6 +28,9 @@ export interface XMPPClientOptions {
   reconnectInitialDelay?: number;
   reconnectMaxDelay?: number;
   maxReconnectAttempts?: number;
+
+  smMaxPending?: number;
+  smAckTimeout?: number;
 }
 
 export class XMPPClient {
@@ -135,10 +138,38 @@ export class XMPPClient {
     let socket: WebSocket;
 
     try {
-      const { socket: sk, sm } = createManagedSocket(this.options.url);
+      const { socket: sk, sm } = createManagedSocket(this.options.url, {
+        maxPending: this.options.smMaxPending ?? 1000,
+        ackTimeout: this.options.smAckTimeout ?? 30000,
+      });
       socket = sk;
+
       this.sm = sm;
+
       this.smSupported = false;
+      sm.onAckTimeout = () => {
+        if (this.socket !== socket) return;
+
+        if (this.manualDisconnect) return;
+
+        if (socket.readyState !== WebSocket.OPEN) return;
+
+        console.warn("Closing WebSocket because SM acknowledgement timed out");
+
+        socket.close(4002, "SM acknowledgement timeout");
+      };
+
+      sm.onQueueOverflow = () => {
+        if (this.socket !== socket) return;
+
+        if (this.manualDisconnect) return;
+
+        if (socket.readyState !== WebSocket.OPEN) return;
+
+        console.warn("Closing WebSocket because SM pending queue is full");
+
+        socket.close(4003, "SM queue overflow");
+      };
     } catch (error) {
       this.onError?.(error instanceof Error ? error : new Error(String(error)));
 
