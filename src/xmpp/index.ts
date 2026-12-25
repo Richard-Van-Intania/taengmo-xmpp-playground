@@ -13,6 +13,7 @@ export * from "./namespaces";
 export * from "./presence";
 export * from "./reactions";
 export * from "./receipts";
+export * from "./recovery";
 export * from "./reply";
 export * from "./stream-management";
 export * from "./upload";
