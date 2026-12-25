@@ -14,7 +14,7 @@ import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from
 import { createManagedSocket, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
-export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "online" | "error";
+export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "online" | "reconnecting" | "error";
 
 export interface XMPPClientOptions {
   url: string;
@@ -23,6 +23,11 @@ export interface XMPPClientOptions {
   password: string;
   sendReceipts?: boolean;
   sendDisplayedMarkers?: boolean;
+
+  autoReconnect?: boolean;
+  reconnectInitialDelay?: number;
+  reconnectMaxDelay?: number;
+  maxReconnectAttempts?: number;
 }
 
 export class XMPPClient {
@@ -48,6 +53,20 @@ export class XMPPClient {
 
   private smSupported = false;
 
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private reconnectAttempts = 0;
+
+  private manualDisconnect = false;
+
+  private reconnectBlocked = false;
+
+  private connectedBefore = false;
+
+  private previousSm: StreamManagement | null = null;
+
+  private previousSmDisconnectedAt: number | null = null;
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -69,6 +88,8 @@ export class XMPPClient {
   public onCorrection?: (correction: MessageCorrection) => void;
 
   onCarbon?: (carbon: CarbonMessage) => void;
+
+  onReconnecting?: (info: { attempt: number; delay: number }) => void;
 
   constructor(options: XMPPClientOptions) {
     this.options = options;
@@ -100,7 +121,7 @@ export class XMPPClient {
     this.onStatusChange?.(status);
   }
 
-  public connect(): void {
+  public openConnection(): void {
     if (this.socket) return;
 
     this.setStatus("connecting");
@@ -654,5 +675,114 @@ export class XMPPClient {
     }
 
     return uploadFile(this.iq, options);
+  }
+
+  private getReconnectDelay(): number {
+    const initialDelay = this.options.reconnectInitialDelay ?? 1000;
+
+    const maxDelay = this.options.reconnectMaxDelay ?? 30000;
+
+    const exponentialDelay = Math.min(initialDelay * 2 ** Math.min(this.reconnectAttempts, 30), maxDelay);
+
+    // Random delay between 80% and 100%.
+    const jitter = 0.8 + Math.random() * 0.2;
+
+    return Math.floor(exponentialDelay * jitter);
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private canReconnect(): boolean {
+    if (this.manualDisconnect) return false;
+
+    if (this.reconnectBlocked) return false;
+
+    if (!this.connectedBefore) return false;
+
+    if (this.options.autoReconnect === false) {
+      return false;
+    }
+
+    const maxAttempts = this.options.maxReconnectAttempts ?? Infinity;
+
+    return this.reconnectAttempts < maxAttempts;
+  }
+
+  private scheduleReconnect(): void {
+    if (!this.canReconnect()) {
+      if (!this.manualDisconnect) {
+        this.setStatus("error");
+      }
+
+      return;
+    }
+
+    if (this.reconnectTimer !== null) return;
+
+    if (this.socket) return;
+
+    const delay = this.getReconnectDelay();
+
+    this.reconnectAttempts += 1;
+
+    const attempt = this.reconnectAttempts;
+
+    console.log("Scheduling reconnect:", {
+      attempt,
+      delay,
+    });
+
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+
+      if (this.manualDisconnect) return;
+      if (this.reconnectBlocked) return;
+      if (this.socket) return;
+
+      console.log("Reconnecting:", attempt);
+
+      try {
+        this.openConnection();
+      } catch (error) {
+        console.warn("Reconnect failed:", error);
+
+        this.scheduleReconnect();
+      }
+    }, delay);
+
+    this.setStatus("reconnecting");
+
+    this.onReconnecting?.({
+      attempt,
+      delay,
+    });
+  }
+
+  private clearPreviousStreamManagement(): void {
+    this.previousSm?.reset();
+
+    this.previousSm = null;
+    this.previousSmDisconnectedAt = null;
+  }
+
+  public connect(): void {
+    if (this.socket) return;
+
+    this.clearReconnectTimer();
+
+    this.manualDisconnect = false;
+    this.reconnectBlocked = false;
+
+    this.reconnectAttempts = 0;
+    this.connectedBefore = false;
+
+    this.clearPreviousStreamManagement();
+
+    this.openConnection();
   }
 }

@@ -97,6 +97,11 @@ export default function Home() {
       password,
       sendReceipts: true,
       sendDisplayedMarkers: true,
+
+      autoReconnect: true,
+      reconnectInitialDelay: 1000,
+      reconnectMaxDelay: 30000,
+      maxReconnectAttempts: Infinity,
     });
 
     clientRef.current = client;
@@ -297,7 +302,7 @@ export default function Home() {
       setMessages((previous) => mergeMessages(previous, [incoming]));
     };
 
-    client.connect();
+    client.openConnection();
   }
 
   async function discoverServices(client: XMPPClient) {
