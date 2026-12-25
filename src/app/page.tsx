@@ -123,6 +123,15 @@ export default function Home() {
       console.log("Online:", jid);
       console.log("Carbons enabled:", client.carbonsEnabled);
 
+      console.log("Stream Management:", {
+        enabled: client.streamManagement?.enabled,
+        resumable: client.streamManagement?.resumable,
+        max: client.streamManagement?.max,
+        sent: client.streamManagement?.sent,
+        received: client.streamManagement?.received,
+        pending: client.streamManagement?.pending,
+      });
+
       setJid(jid);
 
       void discoverServices(client);
@@ -839,6 +848,29 @@ export default function Home() {
       <FileUpload key={`upload-${jid ?? "offline"}`} service={uploadService} onUpload={handleUploadFile} disabled={status !== "online" || editingId !== null || replyTo !== null} />
 
       <MessageInput key={`message-${jid ?? "offline"}`} onSend={handleSendMessage} onChatState={handleChatState} disabled={status !== "online" || editingId !== null} />
+
+      <button
+        type="button"
+        disabled={status !== "online"}
+        onClick={() => {
+          const sm = clientRef.current?.streamManagement;
+
+          if (!sm) return;
+
+          console.table({
+            enabled: sm.enabled,
+            resumable: sm.resumable,
+            max: sm.max,
+            sent: sm.sent,
+            received: sm.received,
+            acknowledged: sm.acknowledged,
+            pending: sm.pending,
+          });
+        }}
+        className="cursor-pointer rounded bg-purple-600 px-4 py-2 text-white disabled:opacity-50"
+      >
+        Inspect Stream Management
+      </button>
     </main>
   );
 }
