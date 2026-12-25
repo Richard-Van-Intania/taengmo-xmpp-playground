@@ -120,10 +120,12 @@ export default function Home() {
     };
 
     client.onOnline = (jid) => {
+      console.log("Online:", jid);
+      console.log("Carbons enabled:", client.carbonsEnabled);
+
       setJid(jid);
 
       void discoverServices(client);
-
       void loadHistory(client, recipient);
     };
 
@@ -217,6 +219,29 @@ export default function Home() {
       console.log("Incoming correction:", correction);
 
       setCorrections((previous) => applyCorrection(previous, correction));
+    };
+
+    client.onCarbon = ({ direction, message }) => {
+      if (clientRef.current !== client || !client.jid) {
+        return;
+      }
+
+      const peer = direction === "sent" ? message.to?.split("/")[0] : message.from?.split("/")[0];
+
+      if (peer !== recipient) return;
+
+      console.log("Message Carbon:", {
+        direction,
+        id: message.id,
+        from: message.from,
+        to: message.to,
+      });
+
+      const incoming = normalizeMessage(message, client.jid);
+
+      if (!incoming) return;
+
+      setMessages((previous) => mergeMessages(previous, [incoming]));
     };
 
     client.connect();
