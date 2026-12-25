@@ -121,7 +121,7 @@ export class XMPPClient {
     this.onStatusChange?.(status);
   }
 
-  private openConnection(): void {
+  public openConnection(): void {
     if (this.socket) return;
 
     this.setStatus("connecting");
