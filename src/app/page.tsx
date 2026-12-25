@@ -25,6 +25,7 @@ import {
   normalizeMessage,
   type ReactionState,
   type ReactionUpdate,
+  type RecoverableMessage,
   type ReplyTarget,
   toggleEmoji,
   XMPPClient,
@@ -70,6 +71,8 @@ export default function Home() {
     delay: number;
   } | null>(null);
 
+  const [recoverableMessages, setRecoverableMessages] = useState<RecoverableMessage[]>([]);
+
   const displayedMessages = useMemo(() => {
     return applyCorrectionsToMessages(messages, corrections);
   }, [messages, corrections]);
@@ -80,6 +83,8 @@ export default function Home() {
 
   function connect({ username, password, recipient }: ConnectCredentials) {
     clientRef.current?.disconnect();
+
+    setRecoverableMessages([]);
 
     setRecipient(recipient);
     setMessages([]);
@@ -336,6 +341,30 @@ export default function Home() {
       });
     };
 
+    client.onRecovery = ({ reason, messages }) => {
+      if (clientRef.current !== client) return;
+
+      console.warn("Message recovery required:", {
+        reason,
+        count: messages.length,
+      });
+
+      console.table(
+        messages.map((message) => ({
+          id: message.id,
+          to: message.to,
+          status: message.status,
+          sentAt: message.sentAt,
+        })),
+      );
+    };
+
+    client.onRecoveryChange = (messages) => {
+      if (clientRef.current !== client) return;
+
+      setRecoverableMessages(messages.filter((message) => message.to === recipient));
+    };
+
     client.openConnection();
   }
 
@@ -476,12 +505,14 @@ export default function Home() {
   function disconnect() {
     clientRef.current?.disconnect();
     clientRef.current = null;
+    setRecoverableMessages([]);
   }
 
   useEffect(() => {
     return () => {
       clientRef.current?.disconnect();
       clientRef.current = null;
+      setRecoverableMessages([]);
     };
   }, []);
 
@@ -859,6 +890,30 @@ export default function Home() {
         Disconnect
       </button>
 
+      {recoverableMessages.length > 0 && (
+        <div className="w-full max-w-2xl rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900">
+          <div className="font-semibold">Delivery confirmation unavailable</div>
+
+          <p className="mt-1 text-sm">{recoverableMessages.length} message(s) may have been delivered.</p>
+
+          <div className="mt-3 flex flex-col gap-2">
+            {recoverableMessages.map((message) => (
+              <div key={message.id} className="rounded-lg border border-amber-200 bg-white p-3">
+                <div className="text-sm font-medium">{message.to}</div>
+
+                <p className="mt-1 line-clamp-2 wrap-anywhere text-sm">{message.body}</p>
+
+                <div className="mt-2 flex items-center justify-between text-xs">
+                  <span>{message.sentAt.toLocaleTimeString()}</span>
+
+                  <span className="rounded bg-amber-100 px-2 py-1">{message.status}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {status === "online" && (
         <>
           <div className="flex w-full max-w-5xl items-center justify-between text-sm text-gray-500">
@@ -945,6 +1000,31 @@ export default function Home() {
           Simulate ACK Timeout
         </button>
       )}
+
+      <button
+        type="button"
+        onClick={() => {
+          const client = clientRef.current;
+
+          if (!client) return;
+
+          console.log("Recovery queue size:", client.recoveryQueueSize);
+
+          console.table(
+            client.recoverableMessages.map((message) => ({
+              id: message.id,
+              originId: message.originId,
+              to: message.to,
+              status: message.status,
+              attempts: message.attempts,
+              sentAt: message.sentAt,
+            })),
+          );
+        }}
+        className="cursor-pointer rounded bg-amber-600 px-4 py-2 text-white"
+      >
+        Inspect Recovery Queue
+      </button>
     </main>
   );
 }
