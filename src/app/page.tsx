@@ -421,11 +421,18 @@ export default function Home() {
         }
       : undefined;
 
-    const id = client.sendMessage({
-      to: recipient,
-      body,
-      reply,
-    });
+    let id: string;
+
+    try {
+      id = client.sendMessage({
+        to: recipient,
+        body,
+      });
+    } catch (error) {
+      console.error("Message could not be sent:", error);
+
+      return;
+    }
 
     const outgoing: ConversationMessage = {
       id,
