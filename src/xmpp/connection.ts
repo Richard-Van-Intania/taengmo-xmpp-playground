@@ -240,9 +240,38 @@ export class XMPPClient {
 
           const carbon = parseCarbonMessage(root, this._jid);
 
-          if (carbon) {
-            this.onCarbon?.(carbon);
+          if (!carbon) break;
+
+          const { direction, element } = carbon;
+
+          // XEP-0333 Displayed Markers
+          const displayed = parseDisplayedMarker(element);
+
+          if (displayed) {
+            if (direction === "received") {
+              console.log("Carbon displayed:", displayed);
+
+              this.onDisplayed?.(displayed);
+            }
+
+            break;
           }
+
+          // XEP-0184 Delivery Receipts
+          const receipt = parseReceipt(element);
+
+          if (receipt) {
+            if (direction === "received") {
+              console.log("Carbon receipt:", receipt);
+
+              this.onReceipt?.(receipt);
+            }
+
+            break;
+          }
+
+          // Ordinary messages, reactions and corrections
+          this.onCarbon?.(carbon);
 
           break;
         }
