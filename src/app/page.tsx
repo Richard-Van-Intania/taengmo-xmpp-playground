@@ -245,6 +245,23 @@ export default function Home() {
         body: message.body,
       });
 
+      if (message.reaction && message.from) {
+        const reaction = message.reaction;
+        const from = message.from.split("/")[0];
+
+        const update: ReactionUpdate = {
+          messageId: reaction.messageId,
+          eventId: message.id ?? crypto.randomUUID(),
+          from,
+          emojis: reaction.emojis,
+          timestamp: message.delayStamp ? new Date(message.delayStamp) : new Date(),
+        };
+
+        setReactions((previous) => applyReaction(previous, update));
+
+        return;
+      }
+
       const incoming = normalizeMessage(message, client.jid);
 
       if (!incoming) return;
