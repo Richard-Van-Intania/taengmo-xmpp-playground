@@ -1,4 +1,5 @@
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
+import { type CarbonMessage, enableCarbons, isCarbonMessage, parseCarbonMessage } from "./carbons";
 import { type ChatState, type ChatStateNotification, parseChatState, sendChatState } from "./chat-state";
 import type { MessageCorrection } from "./correction";
 import { type DiscoInfo, type DiscoItem, discoverInfo, discoverItems } from "./discovery";
@@ -40,6 +41,8 @@ export class XMPPClient {
 
   private mam: MAMManager | null = null;
 
+  private _carbonsEnabled = false;
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -60,6 +63,8 @@ export class XMPPClient {
 
   public onCorrection?: (correction: MessageCorrection) => void;
 
+  onCarbon?: (carbon: CarbonMessage) => void;
+
   constructor(options: XMPPClientOptions) {
     this.options = options;
   }
@@ -74,6 +79,10 @@ export class XMPPClient {
 
   get isOnline(): boolean {
     return this._status === "online";
+  }
+
+  get carbonsEnabled(): boolean {
+    return this._carbonsEnabled;
   }
 
   private setStatus(status: ConnectionStatus): void {
@@ -223,9 +232,18 @@ export class XMPPClient {
       case "message": {
         if (root.namespaceURI !== NS.CLIENT) break;
 
-        // XEP-0313 — Archived messages
+        if (this.mam?.handleMessage(root)) break;
 
-        if (this.mam?.handleMessage(root)) {
+        // XEP-0280 Message Carbons
+        if (isCarbonMessage(root)) {
+          if (!this._jid) break;
+
+          const carbon = parseCarbonMessage(root, this._jid);
+
+          if (carbon) {
+            this.onCarbon?.(carbon);
+          }
+
           break;
         }
 
@@ -372,6 +390,26 @@ export class XMPPClient {
 
     this.mam = new MAMManager(iq, jid);
 
+    try {
+      await enableCarbons(iq, jid);
+
+      if (this.socket !== socket) return;
+
+      this._carbonsEnabled = true;
+
+      console.log("Message Carbons enabled");
+    } catch (error) {
+      if (this.socket !== socket) return;
+
+      this._carbonsEnabled = false;
+
+      console.warn("Failed to enable Message Carbons:", error);
+    }
+
+    if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
     sendPresence(socket);
 
     this.setStatus("online");
@@ -473,6 +511,8 @@ export class XMPPClient {
 
     this.mam?.clear();
     this.mam = null;
+
+    this._carbonsEnabled = false;
   }
 
   public sendChatState(to: string, state: ChatState): void {
