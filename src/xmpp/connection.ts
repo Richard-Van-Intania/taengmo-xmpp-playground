@@ -697,8 +697,35 @@ export class XMPPClient {
 
     this.clearPreviousStreamManagement();
 
-    if (socket && socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) {
-      socket.close(1000, "User disconnected");
+    if (socket?.readyState === WebSocket.OPEN) {
+      const closeSocket = () => {
+        clearTimeout(timeout);
+
+        socket.removeEventListener("message", handleClose);
+
+        if (socket.readyState === WebSocket.OPEN) {
+          socket.close(1000, "User disconnected");
+        }
+      };
+
+      const handleClose = (event: MessageEvent) => {
+        const root = new DOMParser().parseFromString(event.data, "application/xml").documentElement;
+
+        if (root.localName === "close" && root.namespaceURI === NS.FRAMING) {
+          closeSocket();
+        }
+      };
+
+      // Fallback if the server doesn't respond.
+      const timeout = setTimeout(closeSocket, 3000);
+
+      socket.addEventListener("message", handleClose);
+
+      socket.addEventListener("close", closeSocket, {
+        once: true,
+      });
+    } else if (socket?.readyState === WebSocket.CONNECTING) {
+      socket.close();
     }
 
     this.setStatus("disconnected");
