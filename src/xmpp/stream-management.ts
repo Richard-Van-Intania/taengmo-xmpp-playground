@@ -23,6 +23,11 @@ export function isCountableStanza(root: Element): boolean {
   return root.namespaceURI === NS.CLIENT && ["message", "presence", "iq"].includes(root.localName);
 }
 
+export interface StreamManagementOptions {
+  maxPending?: number;
+  ackTimeout?: number;
+}
+
 export class StreamManagement {
   private _enabled = false;
   private _resumable = false;
@@ -42,7 +47,33 @@ export class StreamManagement {
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
 
-  constructor(private readonly sendRaw: (xml: string) => void) {}
+  private readonly maxPending: number;
+
+  private readonly ackTimeout: number;
+
+  private ackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private ackRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  public onAckTimeout?: () => void;
+
+  public onQueueOverflow?: () => void;
+
+  constructor(
+    private readonly sendRaw: (xml: string) => void,
+    options: StreamManagementOptions = {},
+  ) {
+    this.maxPending = options.maxPending ?? 1000;
+    this.ackTimeout = options.ackTimeout ?? 30000;
+
+    if (!Number.isSafeInteger(this.maxPending) || this.maxPending < 1) {
+      throw new Error("Invalid SM maxPending");
+    }
+
+    if (!Number.isFinite(this.ackTimeout) || this.ackTimeout <= 0) {
+      throw new Error("Invalid SM ackTimeout");
+    }
+  }
 
   get enabled(): boolean {
     return this._enabled;
@@ -182,7 +213,7 @@ export class StreamManagement {
       // A failed response can include the server's
       // last acknowledgement.
       if (root.hasAttribute("h")) {
-        request.previous.handleAcknowledgement(root);
+        request.previous.handleAcknowledgement(root, false);
       }
 
       clearTimeout(request.timer);
@@ -209,7 +240,7 @@ export class StreamManagement {
     throw new Error("Unexpected SM failure response");
   }
 
-  trackOutgoing(root: Element, xml: string): void {
+  public trackOutgoing(root: Element, xml: string): void {
     if (!this._enabled || !isCountableStanza(root)) {
       return;
     }
@@ -223,6 +254,8 @@ export class StreamManagement {
       xml,
       sentAt: new Date(),
     });
+
+    this.startAckWatchdog();
 
     console.log("SM outgoing:", {
       sequence: this.sent,
@@ -251,7 +284,7 @@ export class StreamManagement {
     console.log("SM acknowledgement sent:", this.received);
   }
 
-  private handleAcknowledgement(root: Element): void {
+  private handleAcknowledgement(root: Element, updateWatchdog = true): void {
     const value = root.getAttribute("h");
 
     if (value === null || !/^\d+$/.test(value)) {
@@ -270,9 +303,19 @@ export class StreamManagement {
       throw new Error("Server acknowledged more stanzas than we sent");
     }
 
+    // Duplicate acknowledgement.
+    // Do not restart the watchdog.
+    if (count === 0) {
+      return;
+    }
+
     const completed = this.pending.splice(0, count);
 
     this.acknowledged = h;
+
+    if (updateWatchdog) {
+      this.refreshAckWatchdog();
+    }
 
     console.log("SM acknowledged:", {
       h,
@@ -282,6 +325,7 @@ export class StreamManagement {
   }
 
   reset(): void {
+    this.clearAckTimers();
     if (this.resumeRequest) {
       clearTimeout(this.resumeRequest.timer);
 
@@ -384,7 +428,7 @@ export class StreamManagement {
 
     // Validate the server's acknowledgement before
     // transferring the previous session.
-    previous.handleAcknowledgement(root);
+    previous.handleAcknowledgement(root, false);
 
     // Restore previous session metadata.
     this.sessionId = previous.sessionId;
@@ -422,6 +466,8 @@ export class StreamManagement {
 
       if (this.pending.length > 0) {
         this.requestAcknowledgement();
+
+        this.startAckWatchdog();
       }
 
       request.resolve(true);
@@ -429,9 +475,93 @@ export class StreamManagement {
       request.reject(error instanceof Error ? error : new Error(String(error)));
     }
   }
+
+  public assertCanSend(): void {
+    if (!this._enabled) return;
+
+    if (this.pending.length >= this.maxPending) {
+      console.warn("SM pending queue limit reached:", {
+        pending: this.pending.length,
+        maxPending: this.maxPending,
+      });
+
+      this.onQueueOverflow?.();
+
+      throw new Error("SM pending queue is full");
+    }
+  }
+
+  private clearAckTimers(): void {
+    if (this.ackTimer !== null) {
+      clearTimeout(this.ackTimer);
+      this.ackTimer = null;
+    }
+
+    if (this.ackRetryTimer !== null) {
+      clearTimeout(this.ackRetryTimer);
+      this.ackRetryTimer = null;
+    }
+  }
+
+  private startAckWatchdog(): void {
+    if (!this._enabled) return;
+
+    if (this.pending.length === 0) return;
+
+    if (this.ackTimer !== null) return;
+
+    this.ackRetryTimer = setTimeout(() => {
+      this.ackRetryTimer = null;
+
+      if (!this._enabled) return;
+
+      if (this.pending.length === 0) return;
+
+      console.warn("SM acknowledgement delayed:", {
+        pending: this.pending.length,
+      });
+
+      try {
+        this.requestAcknowledgement();
+      } catch (error) {
+        console.warn("SM acknowledgement request failed:", error);
+      }
+    }, this.ackTimeout / 2);
+
+    this.ackTimer = setTimeout(() => {
+      this.clearAckTimers();
+
+      if (!this._enabled) return;
+
+      if (this.pending.length === 0) return;
+
+      console.warn("SM acknowledgement timeout:", {
+        sent: this.sent,
+        acknowledged: this.acknowledged,
+        pending: this.pending.length,
+      });
+
+      this.onAckTimeout?.();
+    }, this.ackTimeout);
+  }
+
+  private refreshAckWatchdog(): void {
+    this.clearAckTimers();
+
+    if (this.pending.length > 0) {
+      this.startAckWatchdog();
+    }
+  }
+
+  public suspend(): void {
+    this.clearAckTimers();
+  }
 }
 
-export function createManagedSocket(url: string): {
+export function createManagedSocket(
+  url: string,
+  options: StreamManagementOptions = {},
+): {
   socket: WebSocket;
   sm: StreamManagement;
 } {
@@ -445,7 +575,7 @@ export function createManagedSocket(url: string): {
     }
 
     rawSend(xml);
-  });
+  }, options);
 
   socket.send = (data) => {
     if (socket.readyState !== WebSocket.OPEN) {
@@ -463,13 +593,18 @@ export function createManagedSocket(url: string): {
       throw new Error("Invalid outgoing XMPP XML");
     }
 
+    const countable = isCountableStanza(root);
+
+    // Validate before transmitting.
+    if (countable) {
+      sm.assertCanSend();
+    }
+
     rawSend(data);
 
-    if (isCountableStanza(root)) {
+    if (countable) {
       sm.trackOutgoing(root, data);
 
-      // Request an acknowledgement for each stanza
-      // while learning and debugging.
       sm.requestAcknowledgement();
     }
   };
