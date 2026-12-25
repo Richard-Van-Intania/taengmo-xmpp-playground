@@ -77,6 +77,8 @@ export class XMPPClient {
 
   private readonly recoveryQueue = new MessageRecoveryQueue();
 
+  private debugSkipNextResume = false;
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -593,7 +595,15 @@ export class XMPPClient {
 
     console.log("SM supported:", this.smSupported);
 
-    const canResume = this.canResumeSession();
+    const skipResume = process.env.NODE_ENV === "development" && this.debugSkipNextResume && this.previousSm !== null;
+
+    if (skipResume) {
+      this.debugSkipNextResume = false;
+
+      console.warn("Debug: skipping session resumption");
+    }
+
+    const canResume = !skipResume && this.canResumeSession();
 
     if (canResume) {
       const resumed = await this.tryResumeSession(socket, iq);
@@ -609,7 +619,9 @@ export class XMPPClient {
     if (this.previousSm) {
       let reason: RecoveryReason;
 
-      if (!this.smSupported) {
+      if (skipResume) {
+        reason = "resume-failed";
+      } else if (!this.smSupported) {
         reason = "sm-unavailable";
       } else if (!canResume) {
         reason = "session-expired";
@@ -831,6 +843,8 @@ export class XMPPClient {
     }
 
     this.setStatus("disconnected");
+
+    this.debugSkipNextResume = false;
   }
 
   public sendChatState(to: string, state: ChatState): void {
@@ -1175,5 +1189,21 @@ export class XMPPClient {
     this.recoveryQueue.clear();
 
     this.onRecoveryChange?.([]);
+  }
+
+  public simulateRecoveryFailure(): void {
+    if (process.env.NODE_ENV !== "development") {
+      return;
+    }
+
+    if (!this.sm?.enabled || !this.isOnline) {
+      return;
+    }
+
+    this.debugSkipNextResume = true;
+
+    this.sm.debugIgnoreAcknowledgements = true;
+
+    console.warn("Simulating missing acknowledgements and unavailable session recovery");
   }
 }

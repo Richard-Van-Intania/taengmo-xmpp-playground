@@ -113,7 +113,7 @@ export default function Home() {
       maxReconnectAttempts: Infinity,
 
       smMaxPending: 1000,
-      smAckTimeout: 30000,
+      smAckTimeout: 6000,
     });
 
     clientRef.current = client;
@@ -1025,6 +1025,12 @@ export default function Home() {
       >
         Inspect Recovery Queue
       </button>
+
+      {process.env.NODE_ENV === "development" && (
+        <button type="button" disabled={status !== "online"} onClick={() => clientRef.current?.simulateRecoveryFailure()} className="cursor-pointer rounded bg-rose-600 px-4 py-2 text-white disabled:opacity-50">
+          Simulate Recovery Failure
+        </button>
+      )}
     </main>
   );
 }
