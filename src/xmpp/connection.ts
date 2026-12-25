@@ -67,6 +67,10 @@ export class XMPPClient {
 
   private previousSmDisconnectedAt: number | null = null;
 
+  private previousJid: string | null = null;
+
+  private previousCarbonsEnabled = false;
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -90,6 +94,8 @@ export class XMPPClient {
   onCarbon?: (carbon: CarbonMessage) => void;
 
   onReconnecting?: (info: { attempt: number; delay: number }) => void;
+
+  onResumed?: (jid: string) => void;
 
   constructor(options: XMPPClientOptions) {
     this.options = options;
@@ -204,27 +210,22 @@ export class XMPPClient {
       });
 
       this.socket = null;
-
       this.iq = null;
 
-      this._jid = null;
-
-      this.lastChatStates.clear();
-      this.chatStatePeers.clear();
-
-      this.mam?.clear();
-      this.mam = null;
-
-      this._carbonsEnabled = false;
-
-      // Preserve the last resumable session.
-      if (!this.manualDisconnect && !this.reconnectBlocked && this.sm?.enabled && this.sm.resumable) {
+      // Preserve resumable session before clearing JID.
+      if (!this.manualDisconnect && !this.reconnectBlocked && this.sm?.enabled && this.sm.resumable && this._jid) {
         this.clearPreviousStreamManagement();
 
         this.previousSm = this.sm;
+
         this.previousSmDisconnectedAt = Date.now();
 
+        this.previousJid = this._jid;
+
+        this.previousCarbonsEnabled = this._carbonsEnabled;
+
         console.log("Previous SM session preserved:", {
+          jid: this.previousJid,
           pending: this.sm.info.pending,
           received: this.sm.info.received,
           acknowledged: this.sm.info.acknowledged,
@@ -236,6 +237,16 @@ export class XMPPClient {
 
       this.sm = null;
       this.smSupported = false;
+
+      this._jid = null;
+
+      this._carbonsEnabled = false;
+
+      this.lastChatStates.clear();
+      this.chatStatePeers.clear();
+
+      this.mam?.clear();
+      this.mam = null;
 
       if (this.manualDisconnect) {
         this.setStatus("disconnected");
@@ -522,6 +533,33 @@ export class XMPPClient {
     if (bind.length === 0) {
       throw new Error("Resource binding is unavailable");
     }
+
+    this.smSupported = Array.from(root.children).some((child) => child.localName === "sm" && child.namespaceURI === NS.SM);
+
+    console.log("SM supported:", this.smSupported);
+
+    // XEP-0198 Session Resumption
+    if (this.canResumeSession()) {
+      const resumed = await this.tryResumeSession(socket, iq);
+
+      if (this.socket !== socket) return;
+
+      if (resumed) {
+        return;
+      }
+    }
+
+    // Previous session expired or was rejected.
+    if (this.previousSm) {
+      if (this.previousSm.info.pending > 0) {
+        console.warn("Unacknowledged stanzas from previous session:", this.previousSm.info.pending);
+      }
+
+      this.clearPreviousStreamManagement();
+    }
+
+    // Existing fresh binding flow.
+    this.setStatus("binding");
 
     this.setStatus("binding");
 
@@ -884,7 +922,12 @@ export class XMPPClient {
     this.previousSm?.reset();
 
     this.previousSm = null;
+
     this.previousSmDisconnectedAt = null;
+
+    this.previousJid = null;
+
+    this.previousCarbonsEnabled = false;
   }
 
   public connect(): void {
@@ -915,5 +958,97 @@ export class XMPPClient {
     console.warn("Simulating network interruption");
 
     this.socket.close(4001, "Simulated network failure");
+  }
+
+  private canResumeSession(): boolean {
+    if (!this.smSupported) return false;
+
+    if (!this.previousSm?.resumable) return false;
+
+    if (!this.previousJid) return false;
+
+    if (this.previousSmDisconnectedAt === null) {
+      return false;
+    }
+
+    const max = this.previousSm.info.max;
+
+    if (max !== null) {
+      const elapsed = Date.now() - this.previousSmDisconnectedAt;
+
+      if (elapsed >= max * 1000) {
+        console.warn("Previous SM session expired");
+
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private async tryResumeSession(socket: WebSocket, iq: IQManager): Promise<boolean> {
+    if (!this.canResumeSession()) {
+      return false;
+    }
+
+    const sm = this.sm;
+    const previousSm = this.previousSm;
+    const previousJid = this.previousJid;
+
+    if (!sm || !previousSm || !previousJid) {
+      return false;
+    }
+
+    this.setStatus("resuming");
+
+    console.log("Attempting session resumption:", {
+      jid: previousJid,
+      disconnectedFor: Date.now() - (this.previousSmDisconnectedAt ?? Date.now()),
+    });
+
+    const resumed = await sm.resume(previousSm);
+
+    if (this.socket !== socket) {
+      return false;
+    }
+
+    if (!resumed) {
+      console.warn("Session resumption rejected. Falling back to resource binding.");
+
+      return false;
+    }
+
+    // Restore previous resource.
+    this._jid = previousJid;
+
+    // Restore previous Carbons state.
+    this._carbonsEnabled = this.previousCarbonsEnabled;
+
+    // Use the new IQ manager for future MAM queries.
+    this.mam = new MAMManager(iq, previousJid);
+
+    this.connectedBefore = true;
+
+    this.reconnectAttempts = 0;
+
+    this.clearReconnectTimer();
+
+    // The new SM instance has copied the previous state.
+    this.clearPreviousStreamManagement();
+
+    console.log("Successfully resumed XMPP session:", {
+      jid: this._jid,
+      carbonsEnabled: this._carbonsEnabled,
+      sent: sm.info.sent,
+      received: sm.info.received,
+      acknowledged: sm.info.acknowledged,
+      pending: sm.info.pending,
+    });
+
+    this.setStatus("online");
+
+    this.onResumed?.(previousJid);
+
+    return true;
   }
 }
