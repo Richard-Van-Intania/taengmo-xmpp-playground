@@ -172,7 +172,7 @@ export class StreamManagement {
   }
 
   private handleFailed(root: Element): void {
-    const condition = root.firstElementChild?.localName ?? "unknown";
+    const condition = Array.from(root.children).find((child) => child.namespaceURI === "urn:ietf:params:xml:ns:xmpp-stanzas" && child.localName !== "text")?.localName ?? "unknown";
 
     if (this.resumeRequest) {
       const request = this.resumeRequest;
