@@ -11,6 +11,7 @@ import { NS } from "./namespaces";
 import { type Presence, type PresenceOptions, parsePresence, sendPresence, sendUnavailablePresence } from "./presence";
 import { type ReactionUpdate, sendReactions } from "./reactions";
 import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
+import { MessageRecoveryQueue, type RecoverableMessage, type RecoveryEvent, type RecoveryReason } from "./recovery";
 import { createManagedSocket, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
@@ -74,6 +75,8 @@ export class XMPPClient {
 
   private previousCarbonsEnabled = false;
 
+  private readonly recoveryQueue = new MessageRecoveryQueue();
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -94,6 +97,10 @@ export class XMPPClient {
 
   public onCorrection?: (correction: MessageCorrection) => void;
 
+  public onRecovery?: (event: RecoveryEvent) => void;
+
+  public onRecoveryChange?: (messages: RecoverableMessage[]) => void;
+
   onCarbon?: (carbon: CarbonMessage) => void;
 
   onReconnecting?: (info: { attempt: number; delay: number }) => void;
@@ -102,6 +109,18 @@ export class XMPPClient {
 
   constructor(options: XMPPClientOptions) {
     this.options = options;
+  }
+
+  public get recoverableMessages(): RecoverableMessage[] {
+    return this.recoveryQueue.all;
+  }
+
+  public get recoveryQueueSize(): number {
+    return this.recoveryQueue.size;
+  }
+
+  public getRecoverableMessages(recipient: string): RecoverableMessage[] {
+    return this.recoveryQueue.getByRecipient(recipient);
   }
 
   get streamManagement(): StreamManagementInfo | null {
@@ -245,7 +264,6 @@ export class XMPPClient {
 
       this.sm?.suspend();
 
-      // Preserve resumable session before clearing JID.
       if (!this.manualDisconnect && !this.reconnectBlocked && this.sm?.enabled && this.sm.resumable && this._jid) {
         this.clearPreviousStreamManagement();
 
@@ -265,6 +283,10 @@ export class XMPPClient {
           max: this.sm.info.max,
         });
       } else {
+        if (!this.manualDisconnect && this.sm?.enabled && this._jid) {
+          this.captureRecoverableMessages(this.sm, this._jid, "sm-unavailable");
+        }
+
         this.sm?.reset();
       }
 
@@ -291,7 +313,7 @@ export class XMPPClient {
         return;
       }
 
-      this.clearPreviousStreamManagement();
+      this.recoverPreviousSession("reconnect-exhausted");
 
       this.setStatus("error");
     };
@@ -571,8 +593,9 @@ export class XMPPClient {
 
     console.log("SM supported:", this.smSupported);
 
-    // XEP-0198 Session Resumption
-    if (this.canResumeSession()) {
+    const canResume = this.canResumeSession();
+
+    if (canResume) {
       const resumed = await this.tryResumeSession(socket, iq);
 
       if (this.socket !== socket) return;
@@ -582,16 +605,22 @@ export class XMPPClient {
       }
     }
 
-    // Previous session expired or was rejected.
+    // Previous session could not be restored.
     if (this.previousSm) {
-      if (this.previousSm.info.pending > 0) {
-        console.warn("Unacknowledged stanzas from previous session:", this.previousSm.info.pending);
+      let reason: RecoveryReason;
+
+      if (!this.smSupported) {
+        reason = "sm-unavailable";
+      } else if (!canResume) {
+        reason = "session-expired";
+      } else {
+        reason = "resume-failed";
       }
 
-      this.clearPreviousStreamManagement();
+      this.recoverPreviousSession(reason);
     }
 
-    // Existing fresh binding flow.
+    // Continue existing fresh login.
     this.setStatus("binding");
 
     this.setStatus("binding");
@@ -1095,5 +1124,54 @@ export class XMPPClient {
     this.sm.debugIgnoreAcknowledgements = true;
 
     console.warn("Simulating missing SM acknowledgements");
+  }
+
+  private captureRecoverableMessages(sm: StreamManagement, jid: string, reason: RecoveryReason): void {
+    const pending = sm.unacknowledged;
+
+    if (pending.length === 0) {
+      return;
+    }
+
+    const messages = this.recoveryQueue.capture(pending, jid);
+
+    if (messages.length === 0) {
+      return;
+    }
+
+    console.warn("Outgoing messages require recovery:", {
+      reason,
+      captured: messages.length,
+      total: this.recoveryQueue.size,
+    });
+
+    this.onRecovery?.({
+      reason,
+      messages,
+    });
+
+    this.onRecoveryChange?.(this.recoveryQueue.all);
+  }
+
+  private recoverPreviousSession(reason: RecoveryReason): void {
+    if (this.previousSm && this.previousJid) {
+      this.captureRecoverableMessages(this.previousSm, this.previousJid, reason);
+    }
+
+    this.clearPreviousStreamManagement();
+  }
+
+  public removeRecoverableMessage(id: string): void {
+    const removed = this.recoveryQueue.remove(id);
+
+    if (!removed) return;
+
+    this.onRecoveryChange?.(this.recoveryQueue.all);
+  }
+
+  private clearRecoveryQueue(): void {
+    this.recoveryQueue.clear();
+
+    this.onRecoveryChange?.([]);
   }
 }
