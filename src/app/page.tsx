@@ -311,6 +311,27 @@ export default function Home() {
       setReconnectInfo(info);
     };
 
+    client.onResumed = (jid) => {
+      if (clientRef.current !== client) return;
+
+      console.log("Session resumed:", jid);
+
+      setJid(jid);
+
+      setReconnectInfo(null);
+
+      const sm = client.streamManagement;
+
+      console.table({
+        enabled: sm?.enabled,
+        resumable: sm?.resumable,
+        sent: sm?.sent,
+        received: sm?.received,
+        acknowledged: sm?.acknowledged,
+        pending: sm?.pending,
+      });
+    };
+
     client.openConnection();
   }
 
@@ -808,6 +829,12 @@ export default function Home() {
           <p>
             Reconnecting in {(reconnectInfo.delay / 1000).toFixed(1)} seconds. Attempt #{reconnectInfo.attempt}
           </p>
+        </div>
+      )}
+
+      {status === "resuming" && (
+        <div className="rounded-lg border border-blue-300 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+          <p className="font-semibold">Restoring your session...</p>
         </div>
       )}
 
