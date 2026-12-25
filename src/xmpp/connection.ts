@@ -797,6 +797,8 @@ export class XMPPClient {
 
     this.clearPreviousStreamManagement();
 
+    this.clearRecoveryQueue();
+
     if (socket?.readyState === WebSocket.OPEN) {
       const closeSocket = () => {
         clearTimeout(timeout);
