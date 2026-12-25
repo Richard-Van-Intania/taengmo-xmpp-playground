@@ -108,7 +108,7 @@ export default function Home() {
       maxReconnectAttempts: Infinity,
 
       smMaxPending: 1000,
-      smAckTimeout: 30000,
+      smAckTimeout: 6000,
     });
 
     clientRef.current = client;
@@ -937,6 +937,12 @@ export default function Home() {
       {process.env.NODE_ENV === "development" && (
         <button type="button" disabled={status !== "online"} onClick={() => clientRef.current?.simulateNetworkFailure()} className="cursor-pointer rounded bg-orange-600 px-4 py-2 text-white disabled:opacity-50">
           Simulate Network Failure
+        </button>
+      )}
+
+      {process.env.NODE_ENV === "development" && (
+        <button type="button" disabled={status !== "online"} onClick={() => clientRef.current?.simulateAckTimeout()} className="cursor-pointer rounded bg-purple-600 px-4 py-2 text-white disabled:opacity-50">
+          Simulate ACK Timeout
         </button>
       )}
     </main>

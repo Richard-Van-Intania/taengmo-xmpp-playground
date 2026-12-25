@@ -59,6 +59,8 @@ export class StreamManagement {
 
   public onQueueOverflow?: () => void;
 
+  public debugIgnoreAcknowledgements = false;
+
   constructor(
     private readonly sendRaw: (xml: string) => void,
     options: StreamManagementOptions = {},
@@ -158,6 +160,12 @@ export class StreamManagement {
       }
 
       case "a": {
+        if (process.env.NODE_ENV === "development" && this.debugIgnoreAcknowledgements) {
+          console.warn("Debug: ignoring SM acknowledgement", root.getAttribute("h"));
+
+          break;
+        }
+
         if (this._enabled) {
           this.handleAcknowledgement(root);
         }

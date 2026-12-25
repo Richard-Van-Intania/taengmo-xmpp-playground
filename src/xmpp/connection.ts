@@ -1084,4 +1084,16 @@ export class XMPPClient {
 
     return true;
   }
+
+  public simulateAckTimeout(): void {
+    if (process.env.NODE_ENV !== "development") {
+      return;
+    }
+
+    if (!this.sm?.enabled) return;
+
+    this.sm.debugIgnoreAcknowledgements = true;
+
+    console.warn("Simulating missing SM acknowledgements");
+  }
 }
