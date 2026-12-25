@@ -14,7 +14,7 @@ import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from
 import { createManagedSocket, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
-export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "online" | "reconnecting" | "error";
+export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "resuming" | "online" | "reconnecting" | "error";
 
 export interface XMPPClientOptions {
   url: string;

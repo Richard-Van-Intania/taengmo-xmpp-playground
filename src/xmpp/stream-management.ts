@@ -97,7 +97,7 @@ export class StreamManagement {
     });
   }
 
-  handle(root: Element): boolean {
+  public handle(root: Element): boolean {
     if (root.namespaceURI !== NS.SM) {
       return false;
     }
@@ -105,6 +105,11 @@ export class StreamManagement {
     switch (root.localName) {
       case "enabled": {
         this.handleEnabled(root);
+        break;
+      }
+
+      case "resumed": {
+        this.handleResumed(root);
         break;
       }
 
@@ -167,14 +172,41 @@ export class StreamManagement {
   }
 
   private handleFailed(root: Element): void {
-    console.warn("SM enable failed:", root.firstElementChild?.localName);
+    const condition = root.firstElementChild?.localName ?? "unknown";
+
+    if (this.resumeRequest) {
+      const request = this.resumeRequest;
+
+      console.warn("SM resumption failed:", condition);
+
+      // A failed response can include the server's
+      // last acknowledgement.
+      if (root.hasAttribute("h")) {
+        request.previous.handleAcknowledgement(root);
+      }
+
+      clearTimeout(request.timer);
+
+      this.resumeRequest = null;
+
+      request.resolve(false);
+
+      return;
+    }
 
     if (this.enableRequest) {
+      console.warn("SM enable failed:", condition);
+
       clearTimeout(this.enableRequest.timer);
 
       this.enableRequest.resolve(false);
+
       this.enableRequest = null;
+
+      return;
     }
+
+    throw new Error("Unexpected SM failure response");
   }
 
   trackOutgoing(root: Element, xml: string): void {
@@ -250,6 +282,14 @@ export class StreamManagement {
   }
 
   reset(): void {
+    if (this.resumeRequest) {
+      clearTimeout(this.resumeRequest.timer);
+
+      this.resumeRequest.reject(new Error("Connection closed during SM resumption"));
+
+      this.resumeRequest = null;
+    }
+
     if (this.enableRequest) {
       clearTimeout(this.enableRequest.timer);
 
@@ -269,6 +309,125 @@ export class StreamManagement {
     this.acknowledged = 0;
 
     this.pending = [];
+  }
+
+  private resumeRequest: {
+    previous: StreamManagement;
+    resolve: (resumed: boolean) => void;
+    reject: (error: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+
+  public resume(previous: StreamManagement): Promise<boolean> {
+    if (this._enabled || this.resumeRequest || this.enableRequest) {
+      throw new Error("Stream Management negotiation already started");
+    }
+
+    if (!previous.resumable || !previous.sessionId) {
+      return Promise.resolve(false);
+    }
+
+    const resume = document.createElementNS(NS.SM, "resume");
+
+    resume.setAttribute("previd", previous.sessionId);
+
+    resume.setAttribute("h", String(previous.received));
+
+    const xml = new XMLSerializer().serializeToString(resume);
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.resumeRequest = null;
+
+        reject(new Error("Stream Management resume timeout"));
+      }, 10000);
+
+      this.resumeRequest = {
+        previous,
+        resolve,
+        reject,
+        timer,
+      };
+
+      try {
+        console.log("Requesting SM resumption:", {
+          received: previous.received,
+          acknowledged: previous.acknowledged,
+          pending: previous.pending.length,
+        });
+
+        this.sendRaw(xml);
+      } catch (error) {
+        clearTimeout(timer);
+
+        this.resumeRequest = null;
+
+        reject(error);
+      }
+    });
+  }
+
+  private handleResumed(root: Element): void {
+    const request = this.resumeRequest;
+
+    if (!request) {
+      throw new Error("Unexpected SM resumed response");
+    }
+
+    const previous = request.previous;
+
+    const previd = root.getAttribute("previd");
+
+    if (previd !== previous.sessionId) {
+      throw new Error("SM session ID mismatch");
+    }
+
+    // Validate the server's acknowledgement before
+    // transferring the previous session.
+    previous.handleAcknowledgement(root);
+
+    // Restore previous session metadata.
+    this.sessionId = previous.sessionId;
+    this.max = previous.max;
+
+    this._resumable = previous._resumable;
+
+    // Restore counters.
+    this.sent = previous.sent;
+    this.received = previous.received;
+    this.acknowledged = previous.acknowledged;
+
+    // Copy the remaining unacknowledged queue.
+    this.pending = [...previous.pending];
+
+    this._enabled = true;
+
+    clearTimeout(request.timer);
+
+    this.resumeRequest = null;
+
+    console.log("SM session resumed:", {
+      sent: this.sent,
+      received: this.received,
+      acknowledged: this.acknowledged,
+      pending: this.pending.length,
+    });
+
+    try {
+      // Retransmit only stanzas the server has
+      // not acknowledged.
+      for (const stanza of this.pending) {
+        this.sendRaw(stanza.xml);
+      }
+
+      if (this.pending.length > 0) {
+        this.requestAcknowledgement();
+      }
+
+      request.resolve(true);
+    } catch (error) {
+      request.reject(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 }
 
