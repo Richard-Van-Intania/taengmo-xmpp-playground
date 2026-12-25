@@ -108,7 +108,7 @@ export default function Home() {
       maxReconnectAttempts: Infinity,
 
       smMaxPending: 1000,
-      smAckTimeout: 6000,
+      smAckTimeout: 30000,
     });
 
     clientRef.current = client;
