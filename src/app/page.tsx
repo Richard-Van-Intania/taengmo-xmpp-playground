@@ -262,6 +262,25 @@ export default function Home() {
         return;
       }
 
+      if (message.replaceId && message.from && message.body !== null) {
+        const correction: MessageCorrection = {
+          targetId: message.replaceId,
+          eventId: message.id ?? crypto.randomUUID(),
+          from: message.from.split("/")[0],
+          body: message.body,
+          timestamp: message.delayStamp ? new Date(message.delayStamp) : new Date(),
+        };
+
+        setCorrections((previous) => applyCorrection(previous, correction));
+
+        console.log("Carbon correction:", {
+          direction,
+          correction,
+        });
+
+        return;
+      }
+
       const incoming = normalizeMessage(message, client.jid);
 
       if (!incoming) return;
