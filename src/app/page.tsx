@@ -84,6 +84,14 @@ export default function Home() {
 
   const [clientState, setClientState] = useState<ClientState>("active");
 
+  const [lastPing, setLastPing] = useState<PingResult | null>(null);
+
+  const [pinging, setPinging] = useState(false);
+
+  const [pingFailures, setPingFailures] = useState(0);
+
+  const [pingError, setPingError] = useState<string | null>(null);
+
   const displayedMessages = useMemo(() => {
     const corrected = applyCorrectionsToMessages(messages, corrections);
 
@@ -120,17 +128,23 @@ export default function Home() {
     const client = new XMPPClient({
       url: "wss://localhost:5443/websocket",
       domain: "localhost",
+
       username,
       password,
 
       autoReconnect: true,
-
       reconnectInitialDelay: 1000,
       reconnectMaxDelay: 30000,
       maxReconnectAttempts: Infinity,
 
       smMaxPending: 1000,
       smAckTimeout: 30000,
+
+      autoPing: true,
+      pingInterval: 10000,
+      inactivePingInterval: 30000,
+      pingTimeout: 5000,
+      maxPingFailures: 2,
     });
 
     clientRef.current = client;
