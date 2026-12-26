@@ -6,7 +6,7 @@ import FileUpload from "@/components/FileUpload";
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import MessageRecoveryPanel from "@/components/MessageRecoveryPanel";
-import type { MessageRetraction, RetractionState, UploadService } from "@/xmpp";
+import type { ClientState, MessageRetraction, RetractionState, UploadService } from "@/xmpp";
 import {
   applyCorrection,
   applyCorrectionsToMessages,
@@ -79,6 +79,10 @@ export default function Home() {
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
 
   const [retractions, setRetractions] = useState<RetractionState>(() => new Map());
+
+  const [csiSupported, setCsiSupported] = useState(false);
+
+  const [clientState, setClientState] = useState<ClientState>("active");
 
   const displayedMessages = useMemo(() => {
     const corrected = applyCorrectionsToMessages(messages, corrections);
@@ -586,9 +590,13 @@ export default function Home() {
     setRetractions(new Map());
   }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: <>
   useEffect(() => {
-    return disconnect;
+    return () => {
+      clientRef.current?.disconnect();
+      clientRef.current = null;
+      setRecoverableMessages([]);
+      setRetractions(new Map());
+    };
   }, []);
 
   async function loadHistory(client: XMPPClient, recipient: string, before?: string) {
@@ -1078,6 +1086,24 @@ export default function Home() {
     }
   }
 
+  useEffect(() => {
+    function handleVisibilityChange() {
+      const client = clientRef.current;
+
+      if (!client?.isOnline) return;
+
+      console.log("Document visibility:", document.visibilityState);
+
+      syncClientVisibility(client);
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -1238,4 +1264,16 @@ export default function Home() {
       )}
     </main>
   );
+}
+
+function syncClientVisibility(client: XMPPClient): void {
+  if (!client.isOnline) return;
+
+  if (!client.csiSupported) return;
+
+  if (document.hidden) {
+    client.setInactive();
+  } else {
+    client.setActive();
+  }
 }
