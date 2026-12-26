@@ -109,8 +109,13 @@ export function applyRetraction(previous: RetractionState, retraction: MessageRe
   return next;
 }
 
-export function applyRetractionsToMessages(messages: ConversationMessage[], retractions: RetractionState): ConversationMessage[] {
-  return messages.map((message) => {
+export function applyRetractionsToMessages(messages: ConversationMessage[], retractions: RetractionState, myJid: string, recipient: string): ConversationMessage[] {
+  const myBareJid = myJid.split("/")[0];
+  const peer = recipient.split("/")[0];
+
+  const matched = new Set<string>();
+
+  const result = messages.map((message) => {
     if (!message.protocolId) {
       return message;
     }
@@ -123,6 +128,8 @@ export function applyRetractionsToMessages(messages: ConversationMessage[], retr
       return message;
     }
 
+    matched.add(key);
+
     return {
       ...message,
       body: "",
@@ -131,4 +138,53 @@ export function applyRetractionsToMessages(messages: ConversationMessage[], retr
       retractedAt: retraction.timestamp,
     };
   });
+
+  // Create placeholders for missing original messages.
+  for (const [key, retraction] of retractions) {
+    if (matched.has(key)) continue;
+
+    const sender = retraction.from.split("/")[0];
+
+    if (sender !== myBareJid && sender !== peer) {
+      continue;
+    }
+
+    const isMine = sender === myBareJid;
+
+    const placeholder: ConversationMessage = {
+      id: `retracted-${key}`,
+
+      protocolId: retraction.targetId,
+
+      archiveId: null,
+      originId: null,
+
+      from: sender,
+      to: isMine ? peer : myBareJid,
+
+      body: "",
+
+      timestamp: retraction.timestamp,
+
+      isMine,
+
+      deliveryStatus: null,
+
+      markable: false,
+
+      reply: null,
+      replyTargetId: retraction.targetId,
+
+      noStore: false,
+
+      editedAt: null,
+      lastCorrectionId: null,
+
+      retractedAt: retraction.timestamp,
+    };
+
+    result.push(placeholder);
+  }
+
+  return result.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
 }

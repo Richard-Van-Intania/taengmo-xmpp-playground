@@ -83,8 +83,12 @@ export default function Home() {
   const displayedMessages = useMemo(() => {
     const corrected = applyCorrectionsToMessages(messages, corrections);
 
-    return applyRetractionsToMessages(corrected, retractions);
-  }, [messages, corrections, retractions]);
+    if (!jid || !recipient) {
+      return corrected;
+    }
+
+    return applyRetractionsToMessages(corrected, retractions, jid, recipient);
+  }, [messages, corrections, retractions, jid, recipient]);
 
   const latestOutgoing = useMemo(() => {
     return [...displayedMessages].reverse().find((message) => message.isMine);
@@ -607,6 +611,18 @@ export default function Home() {
         max: 20,
         before,
       });
+
+      console.table(
+        result.messages.map((message) => ({
+          id: message.id,
+          from: message.from,
+          body: message.body,
+          retractId: message.retractId,
+          tombstone: Boolean(message.tombstone),
+          replaceId: message.replaceId,
+          timestamp: message.timestamp,
+        })),
+      );
 
       if (clientRef.current !== client || !client.isOnline) {
         return;
