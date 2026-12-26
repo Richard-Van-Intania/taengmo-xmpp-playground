@@ -22,6 +22,7 @@ export interface ConversationMessage {
 
   editedAt: Date | null;
   lastCorrectionId: string | null;
+  retractedAt?: Date | null;
 }
 
 export function getBareJid(jid: string): string {
@@ -29,7 +30,15 @@ export function getBareJid(jid: string): string {
 }
 
 export function normalizeMessage(message: ChatMessage | ArchivedMessage, myJid: string): ConversationMessage | null {
+  if (message.retractId) {
+    return null;
+  }
+
   if (message.type !== "chat" || !message.body || !message.from || message.reaction || message.replaceId) {
+    return null;
+  }
+
+  if (!message.body && !message.tombstone) {
     return null;
   }
 
@@ -48,7 +57,7 @@ export function normalizeMessage(message: ChatMessage | ArchivedMessage, myJid: 
     originId: message.originId,
     from,
     to: getBareJid(message.to ?? myBareJid),
-    body: message.body,
+    body: message.body ?? "",
     timestamp,
     isMine: from === myBareJid,
     deliveryStatus: null,
@@ -61,6 +70,7 @@ export function normalizeMessage(message: ChatMessage | ArchivedMessage, myJid: 
 
     editedAt: null,
     lastCorrectionId: null,
+    retractedAt: message.tombstone ? (message.tombstone.stamp ? new Date(message.tombstone.stamp) : new Date()) : null,
   };
 }
 

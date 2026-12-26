@@ -3,6 +3,7 @@ import { isMarkable } from "./markers";
 import { NS } from "./namespaces";
 import { type MessageReaction, parseReactions } from "./reactions";
 import { appendReply, createReplyFallback, type MessageReply, parseReply, type ReplyTarget } from "./reply";
+import { parseRetraction, parseRetractionTombstone, type RetractionTombstone } from "./retraction";
 
 export type MessageType = "chat" | "groupchat" | "normal" | "headline" | "error";
 
@@ -25,6 +26,8 @@ export interface ChatMessage {
   noStore: boolean;
   replaceId: string | null;
   delayStamp: string | null;
+  retractId: string | null;
+  tombstone: RetractionTombstone | null;
 }
 
 export interface SendMessageOptions {
@@ -151,6 +154,12 @@ export function parseMessage(root: Element): ChatMessage {
 
   const parsedReply = parseReply(root, body?.textContent ?? null);
 
+  const retractId = parseRetraction(root);
+
+  const tombstone = parseRetractionTombstone(root);
+
+  const hasRetract = Array.from(root.children).some((child) => child.namespaceURI === NS.RETRACT && child.localName === "retract");
+
   return {
     id: root.getAttribute("id"),
     from: root.getAttribute("from"),
@@ -169,5 +178,7 @@ export function parseMessage(root: Element): ChatMessage {
     replaceId: parseCorrection(root),
 
     delayStamp: children.find((element) => element.namespaceURI === NS.DELAY && element.localName === "delay")?.getAttribute("stamp") ?? null,
+    retractId,
+    tombstone,
   };
 }
