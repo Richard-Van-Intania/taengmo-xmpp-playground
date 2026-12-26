@@ -15,5 +15,6 @@ export * from "./reactions";
 export * from "./receipts";
 export * from "./recovery";
 export * from "./reply";
+export * from "./retraction";
 export * from "./stream-management";
 export * from "./upload";

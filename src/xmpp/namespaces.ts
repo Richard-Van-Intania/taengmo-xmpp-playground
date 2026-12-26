@@ -20,6 +20,7 @@ export const NS = {
   FALLBACK: "urn:xmpp:fallback:0",
   CORRECT: "urn:xmpp:message-correct:0",
   RETRACT: "urn:xmpp:message-retract:1",
+  RETRACT_TOMBSTONE: "urn:xmpp:message-retract:1#tombstone",
   SID: "urn:xmpp:sid:0",
   HINTS: "urn:xmpp:hints",
 
