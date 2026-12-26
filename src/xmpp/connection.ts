@@ -11,8 +11,8 @@ import { NS } from "./namespaces";
 import { type Presence, type PresenceOptions, parsePresence, sendPresence, sendUnavailablePresence } from "./presence";
 import { type ReactionUpdate, sendReactions } from "./reactions";
 import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
-import { MessageRecoveryQueue, type ReconciliationResult, type RecoverableMessage, type RecoveryEvent, type RecoveryReason } from "./recovery";
-import { createManagedSocket, type StreamManagement, type StreamManagementInfo } from "./stream-management";
+import { buildRetryXml, MessageRecoveryQueue, type ReconciliationResult, type RecoverableMessage, type RecoveryEvent, type RecoveryReason } from "./recovery";
+import { createManagedSocket, type PendingStanza, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "resuming" | "online" | "reconnecting" | "error";
@@ -165,11 +165,19 @@ export class XMPPClient {
         maxPending: this.options.smMaxPending ?? 1000,
         ackTimeout: this.options.smAckTimeout ?? 30000,
       });
+
       socket = sk;
-
       this.sm = sm;
-
       this.smSupported = false;
+
+      sm.onAcknowledged = (stanzas) => {
+        if (this.sm !== sm && this.previousSm !== sm) {
+          return;
+        }
+
+        this.handleAcknowledgedStanzas(stanzas);
+      };
+
       sm.onAckTimeout = () => {
         if (this.socket !== socket) return;
 
@@ -1237,5 +1245,112 @@ export class XMPPClient {
     this.onReconciled?.(result);
 
     return result;
+  }
+
+  private handleAcknowledgedStanzas(stanzas: readonly PendingStanza[]): void {
+    let changed = false;
+
+    for (const stanza of stanzas) {
+      if (stanza.type !== "message" || !stanza.id) {
+        continue;
+      }
+
+      const resolved = this.recoveryQueue.resolveRetry(stanza.id);
+
+      if (!resolved) continue;
+
+      changed = true;
+
+      console.log("Retried message acknowledged:", {
+        id: stanza.id,
+        sequence: stanza.sequence,
+      });
+    }
+
+    if (changed) {
+      this.onRecoveryChange?.(this.recoveryQueue.all);
+    }
+  }
+
+  public retryMessage(id: string): boolean {
+    const socket = this.socket;
+
+    if (!socket || socket.readyState !== WebSocket.OPEN || !this.isOnline || !this._jid) {
+      throw new Error("Client is offline");
+    }
+
+    if (!this.sm?.enabled) {
+      throw new Error("Stream Management is required for tracked retries");
+    }
+
+    const existing = this.recoveryQueue.get(id);
+
+    if (!existing) {
+      return false;
+    }
+
+    if (existing.status === "retrying") {
+      return false;
+    }
+
+    if (existing.from !== this._jid.split("/")[0]) {
+      throw new Error("Recovery account mismatch");
+    }
+
+    const xml = buildRetryXml(existing);
+
+    const message = this.recoveryQueue.markRetrying(id);
+
+    if (!message) {
+      return false;
+    }
+
+    try {
+      // Use the managed socket so this fresh-session
+      // transmission receives a new SM sequence number.
+      socket.send(xml);
+    } catch (error) {
+      // If transmission was already tracked, keep it
+      // retrying until SM resolves the pending stanza.
+      const tracked = this.sm?.unacknowledged.some((stanza) => stanza.type === "message" && stanza.id === id);
+
+      if (!tracked) {
+        this.recoveryQueue.markUncertain(id);
+      }
+
+      this.onRecoveryChange?.(this.recoveryQueue.all);
+
+      throw error;
+    }
+
+    this.onRecoveryChange?.(this.recoveryQueue.all);
+
+    console.log("Manual message retry:", {
+      id: message.id,
+      to: message.to,
+      attempts: message.attempts,
+    });
+
+    return true;
+  }
+
+  public dismissMessage(id: string): boolean {
+    const message = this.recoveryQueue.get(id);
+
+    if (!message) {
+      return false;
+    }
+
+    if (message.status === "retrying") {
+      return false;
+    }
+
+    this.removeRecoverableMessage(id);
+
+    console.log("Recovery message dismissed:", {
+      id,
+    });
+
+    return true;
   }
 }
