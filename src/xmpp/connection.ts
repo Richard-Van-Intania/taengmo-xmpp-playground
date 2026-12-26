@@ -637,10 +637,13 @@ export class XMPPClient {
 
     if (this._status !== "authenticated") return;
 
+    // XEP-0198 — Stream Management
     this.smSupported = Array.from(root.children).some((child) => child.localName === "sm" && child.namespaceURI === NS.SM);
 
+    // XEP-0352 — Client State Indication
     this._csiSupported = supportsClientState(root);
 
+    console.log("SM supported:", this.smSupported);
     console.log("CSI supported:", this._csiSupported);
 
     const bind = root.getElementsByTagNameNS(NS.BIND, "bind");
@@ -648,8 +651,6 @@ export class XMPPClient {
     if (bind.length === 0) {
       throw new Error("Resource binding is unavailable");
     }
-
-    this.smSupported = Array.from(root.children).some((child) => child.localName === "sm" && child.namespaceURI === NS.SM);
 
     console.log("SM supported:", this.smSupported);
 
@@ -691,8 +692,6 @@ export class XMPPClient {
     }
 
     // Continue existing fresh login.
-    this.setStatus("binding");
-
     this.setStatus("binding");
 
     const jid = await this.bindResource(iq);
@@ -743,14 +742,6 @@ export class XMPPClient {
 
     if (recovered) {
       console.log("Successfully reconnected");
-
-      // Step 18C currently performs a fresh login.
-      // Step 18D will attempt session resumption first.
-      if (this.previousSm?.info.pending) {
-        console.warn("Previous unacknowledged stanzas:", this.previousSm.info.pending);
-      }
-
-      this.clearPreviousStreamManagement();
     }
 
     this.setStatus("online");
