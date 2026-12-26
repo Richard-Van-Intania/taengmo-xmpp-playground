@@ -407,6 +407,8 @@ export class XMPPClient {
       throw new Error("Invalid incoming XMPP XML");
     }
 
+    this.lastIncomingAt = performance.now();
+
     const sm = this.sm;
 
     if (sm?.handle(root)) return;
