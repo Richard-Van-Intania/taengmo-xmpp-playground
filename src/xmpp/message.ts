@@ -158,24 +158,24 @@ export function parseMessage(root: Element): ChatMessage {
 
   const tombstone = parseRetractionTombstone(root);
 
-  const hasRetract = Array.from(root.children).some((child) => child.namespaceURI === NS.RETRACT && child.localName === "retract");
+  const hasRetract = children.some((child) => child.namespaceURI === NS.RETRACT && child.localName === "retract");
 
   return {
     id: root.getAttribute("id"),
     from: root.getAttribute("from"),
     to: root.getAttribute("to"),
     type: root.getAttribute("type") ?? "normal",
-    body: parsedReply.body,
+    body: hasRetract || tombstone ? null : parsedReply.body,
     originId: originId?.getAttribute("id") ?? null,
     stanzaIds,
     markable: isMarkable(root),
-    reply: parsedReply.reply,
+    reply: hasRetract || tombstone ? null : parsedReply.reply,
 
     reaction: parseReactions(root),
 
     noStore: children.some((element) => element.namespaceURI === NS.HINTS && element.localName === "no-store"),
 
-    replaceId: parseCorrection(root),
+    replaceId: hasRetract ? null : parseCorrection(root),
 
     delayStamp: children.find((element) => element.namespaceURI === NS.DELAY && element.localName === "delay")?.getAttribute("stamp") ?? null,
     retractId,
