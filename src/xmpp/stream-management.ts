@@ -61,6 +61,8 @@ export class StreamManagement {
 
   public debugIgnoreAcknowledgements = false;
 
+  public onAcknowledged?: (stanzas: readonly PendingStanza[]) => void;
+
   constructor(
     private readonly sendRaw: (xml: string) => void,
     options: StreamManagementOptions = {},
@@ -311,11 +313,7 @@ export class StreamManagement {
       throw new Error("Server acknowledged more stanzas than we sent");
     }
 
-    // Duplicate acknowledgement.
-    // Do not restart the watchdog.
-    if (count === 0) {
-      return;
-    }
+    if (count === 0) return;
 
     const completed = this.pending.splice(0, count);
 
@@ -324,6 +322,8 @@ export class StreamManagement {
     if (updateWatchdog) {
       this.refreshAckWatchdog();
     }
+
+    this.onAcknowledged?.(completed);
 
     console.log("SM acknowledged:", {
       h,
