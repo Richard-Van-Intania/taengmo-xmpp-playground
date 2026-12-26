@@ -12,6 +12,7 @@ import { type Presence, type PresenceOptions, parsePresence, sendPresence, sendU
 import { type ReactionUpdate, sendReactions } from "./reactions";
 import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
 import { buildRetryXml, MessageRecoveryQueue, type ReconciliationResult, type RecoverableMessage, type RecoveryEvent, type RecoveryReason } from "./recovery";
+import { type MessageRetraction, type SendRetractionOptions, sendRetraction } from "./retraction";
 import { createManagedSocket, type PendingStanza, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
@@ -104,6 +105,8 @@ export class XMPPClient {
   public onRecoveryChange?: (messages: RecoverableMessage[]) => void;
 
   public onReconciled?: (result: ReconciliationResult) => void;
+
+  public onRetraction?: (retraction: MessageRetraction) => void;
 
   onCarbon?: (carbon: CarbonMessage) => void;
 
@@ -496,6 +499,28 @@ export class XMPPClient {
         // Parse normal messages
 
         const message = parseMessage(root);
+
+        if (message.retractId) {
+          if (message.type !== "chat" || !message.from) {
+            break;
+          }
+
+          const retraction: MessageRetraction = {
+            targetId: message.retractId,
+
+            eventId: message.id ?? message.originId ?? crypto.randomUUID(),
+
+            from: message.from.split("/")[0],
+
+            timestamp: message.delayStamp ? new Date(message.delayStamp) : new Date(),
+          };
+
+          console.log("Incoming retraction:", retraction);
+
+          this.onRetraction?.(retraction);
+
+          break;
+        }
 
         // XEP-0444 — Message reactions
 
@@ -1352,5 +1377,13 @@ export class XMPPClient {
     });
 
     return true;
+  }
+
+  public retractMessage(options: SendRetractionOptions): string {
+    if (!this.socket || !this.isOnline) {
+      throw new Error("Client is offline");
+    }
+
+    return sendRetraction(this.socket, options);
   }
 }
