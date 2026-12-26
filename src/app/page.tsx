@@ -6,7 +6,7 @@ import FileUpload from "@/components/FileUpload";
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import MessageRecoveryPanel from "@/components/MessageRecoveryPanel";
-import type { ClientState, MessageRetraction, RetractionState, UploadService } from "@/xmpp";
+import type { ClientState, MessageRetraction, PingResult, RetractionState, UploadService } from "@/xmpp";
 import {
   applyCorrection,
   applyCorrectionsToMessages,

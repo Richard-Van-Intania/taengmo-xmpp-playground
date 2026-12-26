@@ -317,6 +317,10 @@ export class XMPPClient {
 
       if (!current) return;
 
+      this.stopAutoPing();
+
+      this._lastPing = null;
+
       console.log("WebSocket closed:", {
         code: event.code,
         reason: event.reason,
@@ -798,6 +802,8 @@ export class XMPPClient {
 
     this.setStatus("online");
 
+    this.startAutoPing();
+
     this.onOnline?.(jid);
   }
 
@@ -867,6 +873,10 @@ export class XMPPClient {
   }
 
   public disconnect(): void {
+    this.stopAutoPing();
+
+    this._lastPing = null;
+
     this.manualDisconnect = true;
     this.reconnectBlocked = true;
 
@@ -1231,6 +1241,8 @@ export class XMPPClient {
 
     this.setStatus("online");
 
+    this.startAutoPing();
+
     this.onResumed?.(previousJid);
 
     return true;
@@ -1473,7 +1485,6 @@ export class XMPPClient {
       return false;
     }
 
-    // Prevent duplicate CSI transmissions.
     if (this._clientState === state) {
       return false;
     }
@@ -1485,6 +1496,17 @@ export class XMPPClient {
     console.log("CSI state:", state);
 
     this.onClientStateChange?.(state);
+
+    // Adjust automatic ping frequency.
+    if (state === "active") {
+      const idleFor = performance.now() - this.lastIncomingAt;
+
+      const remaining = this.getPingInterval() - idleFor;
+
+      this.scheduleNextPing(Math.max(0, remaining));
+    } else {
+      this.scheduleNextPing();
+    }
 
     return true;
   }
