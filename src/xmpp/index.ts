@@ -1,6 +1,7 @@
 export * from "./authentication";
 export * from "./carbons";
 export * from "./chat-state";
+export * from "./client-state";
 export * from "./connection";
 export * from "./conversation";
 export * from "./correction";
