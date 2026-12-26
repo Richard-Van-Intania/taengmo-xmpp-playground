@@ -160,6 +160,13 @@ export default function Home() {
         setReconnectInfo(null);
       }
 
+      if (status === "disconnected" || status === "reconnecting" || status === "error") {
+        setLastPing(null);
+        setPinging(false);
+        setPingFailures(0);
+        setPingError(null);
+      }
+
       if (status === "disconnected" || status === "error") {
         setJid(null);
 
@@ -452,6 +459,26 @@ export default function Home() {
       if (clientRef.current !== client) return;
 
       setClientState(state);
+    };
+
+    client.onPong = (result) => {
+      if (clientRef.current !== client) return;
+
+      setLastPing(result);
+
+      setPingFailures(0);
+
+      setPingError(null);
+
+      console.log("Pong received:", result);
+    };
+
+    client.onPingTimeout = (failures) => {
+      if (clientRef.current !== client) return;
+
+      setPingFailures(failures);
+
+      setPingError(`Ping timeout (${failures})`);
     };
 
     client.openConnection();
@@ -1126,6 +1153,30 @@ export default function Home() {
     };
   }, []);
 
+  async function handlePing() {
+    const client = clientRef.current;
+
+    if (!client?.isOnline || pinging) return;
+
+    setPinging(true);
+
+    setPingError(null);
+
+    try {
+      await client.pingServer();
+    } catch (error) {
+      if (clientRef.current !== client || !client.isOnline) {
+        return;
+      }
+
+      setPingError(error instanceof Error ? error.message : "Ping failed");
+    } finally {
+      if (clientRef.current === client) {
+        setPinging(false);
+      }
+    }
+  }
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -1145,6 +1196,40 @@ export default function Home() {
       {status === "resuming" && (
         <div className="rounded-lg border border-blue-300 bg-blue-50 px-4 py-3 text-sm text-blue-800">
           <p className="font-semibold">Restoring your session...</p>
+        </div>
+      )}
+
+      {status === "online" && (
+        <div className="w-full max-w-2xl rounded-xl border border-gray-200 bg-white p-4 text-gray-900">
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Connection Health</h2>
+
+            <button type="button" onClick={() => void handlePing()} disabled={pinging} className="cursor-pointer rounded-lg bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
+              {pinging ? "Pinging..." : "Ping Server"}
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-3 gap-4">
+            <div>
+              <p className="text-xs text-gray-500">Latency</p>
+
+              <p className="mt-1 font-semibold">{lastPing ? `${lastPing.latency} ms` : "—"}</p>
+            </div>
+
+            <div>
+              <p className="text-xs text-gray-500">Last pong</p>
+
+              <p className="mt-1 font-semibold">{lastPing ? lastPing.timestamp.toLocaleTimeString() : "—"}</p>
+            </div>
+
+            <div>
+              <p className="text-xs text-gray-500">Timeouts</p>
+
+              <p className="mt-1 font-semibold">{pingFailures}</p>
+            </div>
+          </div>
+
+          {pingError && <p className="mt-3 text-sm text-red-600">{pingError}</p>}
         </div>
       )}
 
