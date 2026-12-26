@@ -141,9 +141,9 @@ export default function Home() {
       smAckTimeout: 30000,
 
       autoPing: true,
-      pingInterval: 10000,
-      inactivePingInterval: 30000,
-      pingTimeout: 5000,
+      pingInterval: 60000,
+      inactivePingInterval: 300000,
+      pingTimeout: 10000,
       maxPingFailures: 2,
     });
 
