@@ -71,7 +71,21 @@ export class MessageRecoveryQueue {
 
       if (!message) continue;
 
-      if (this.messages.has(message.id)) {
+      const existing = this.messages.get(message.id);
+
+      if (existing) {
+        if (existing.status === "retrying") {
+          const updated: RecoverableMessage = {
+            ...existing,
+            status: "uncertain",
+            recoveredAt: new Date(),
+          };
+
+          this.messages.set(existing.id, updated);
+
+          recovered.push(updated);
+        }
+
         continue;
       }
 
@@ -193,4 +207,88 @@ export class MessageRecoveryQueue {
       remaining: candidates.length - resolved.length,
     };
   }
+
+  public markRetrying(id: string): RecoverableMessage | null {
+    const message = this.messages.get(id);
+
+    if (!message) return null;
+
+    if (message.status === "retrying") {
+      return null;
+    }
+
+    const updated: RecoverableMessage = {
+      ...message,
+      status: "retrying",
+      attempts: message.attempts + 1,
+    };
+
+    this.messages.set(id, updated);
+
+    return updated;
+  }
+
+  public markUncertain(id: string): boolean {
+    const message = this.messages.get(id);
+
+    if (!message || message.status === "uncertain") {
+      return false;
+    }
+
+    this.messages.set(id, {
+      ...message,
+      status: "uncertain",
+    });
+
+    return true;
+  }
+
+  public resolveRetry(id: string): boolean {
+    const message = this.messages.get(id);
+
+    if (message?.status !== "retrying") {
+      return false;
+    }
+
+    return this.messages.delete(id);
+  }
+}
+
+export function buildRetryXml(message: RecoverableMessage): string {
+  const doc = new DOMParser().parseFromString(message.xml, "application/xml");
+
+  const root = doc.documentElement;
+
+  if (root.localName !== "message" || root.namespaceURI !== NS.CLIENT) {
+    throw new Error("Invalid recovery message XML");
+  }
+
+  if (root.getAttribute("type") !== "chat") {
+    throw new Error("Only chat messages can be retried");
+  }
+
+  if (root.getAttribute("id") !== message.id) {
+    throw new Error("Recovery message ID mismatch");
+  }
+
+  const to = root.getAttribute("to");
+
+  if (!to || to.split("/")[0] !== message.to) {
+    throw new Error("Recovery recipient mismatch");
+  }
+
+  // The previous resource JID may no longer exist.
+  root.removeAttribute("from");
+
+  const existingDelay = Array.from(root.children).find((child) => child.namespaceURI === NS.DELAY && child.localName === "delay");
+
+  if (!existingDelay) {
+    const delay = doc.createElementNS(NS.DELAY, "delay");
+
+    delay.setAttribute("stamp", message.sentAt.toISOString());
+
+    root.appendChild(delay);
+  }
+
+  return new XMLSerializer().serializeToString(root);
 }
