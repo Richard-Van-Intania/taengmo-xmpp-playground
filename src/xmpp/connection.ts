@@ -4,11 +4,12 @@ import { type ChatState, type ChatStateNotification, parseChatState, sendChatSta
 import { type ClientState, sendClientState, supportsClientState } from "./client-state";
 import type { MessageCorrection } from "./correction";
 import { type DiscoInfo, type DiscoItem, discoverInfo, discoverItems } from "./discovery";
-import { IQManager } from "./iq";
+import { IQManager, IQTimeoutError } from "./iq";
 import { type ArchivedMessage, MAMManager, type MAMQueryOptions, type MAMResult } from "./mam";
 import { type DisplayedMarker, parseDisplayedMarker, sendDisplayedMarker } from "./markers";
 import { type ChatMessage, parseMessage, type SendMessageOptions, sendMessage } from "./message";
 import { NS } from "./namespaces";
+import { isPingRequest, type PingResult, respondToPing, sendPing } from "./ping";
 import { type Presence, type PresenceOptions, parsePresence, sendPresence, sendUnavailablePresence } from "./presence";
 import { type ReactionUpdate, sendReactions } from "./reactions";
 import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
@@ -26,14 +27,17 @@ export interface XMPPClientOptions {
   password: string;
   sendReceipts?: boolean;
   sendDisplayedMarkers?: boolean;
-
   autoReconnect?: boolean;
   reconnectInitialDelay?: number;
   reconnectMaxDelay?: number;
   maxReconnectAttempts?: number;
-
   smMaxPending?: number;
   smAckTimeout?: number;
+  autoPing?: boolean;
+  pingInterval?: number;
+  inactivePingInterval?: number;
+  pingTimeout?: number;
+  maxPingFailures?: number;
 }
 
 export class XMPPClient {
@@ -85,6 +89,18 @@ export class XMPPClient {
 
   private _clientState: ClientState = "active";
 
+  private pingTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private pingInFlight: Promise<PingResult> | null = null;
+
+  private lastIncomingAt = 0;
+
+  private consecutivePingFailures = 0;
+
+  private _lastPing: PingResult | null = null;
+
+  private pingGeneration = 0;
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -115,6 +131,10 @@ export class XMPPClient {
 
   public onClientStateChange?: (state: ClientState) => void;
 
+  public onPong?: (result: PingResult) => void;
+
+  public onPingTimeout?: (failures: number) => void;
+
   onCarbon?: (carbon: CarbonMessage) => void;
 
   onReconnecting?: (info: { attempt: number; delay: number }) => void;
@@ -139,6 +159,18 @@ export class XMPPClient {
 
   public get clientState(): ClientState {
     return this._clientState;
+  }
+
+  public get lastPing(): PingResult | null {
+    return this._lastPing;
+  }
+
+  public get pingFailures(): number {
+    return this.consecutivePingFailures;
+  }
+
+  public get isPinging(): boolean {
+    return this.pingInFlight !== null;
   }
 
   public getRecoverableMessages(recipient: string): RecoverableMessage[] {
@@ -391,6 +423,24 @@ export class XMPPClient {
 
   private async processStanza(data: string, root: Element, socket: WebSocket, iq: IQManager): Promise<void> {
     if (iq.handleResponse(root)) {
+      return;
+    }
+
+    // XEP-0199 — Incoming ping request
+    if (isPingRequest(root)) {
+      const from = root.getAttribute("from");
+
+      const myBareJid = this._jid?.split("/")[0];
+
+      const allowed = !from || from === this.options.domain || (myBareJid !== undefined && from.split("/")[0] === myBareJid);
+
+      console.log("Incoming XMPP ping:", {
+        from,
+        allowed,
+      });
+
+      respondToPing(socket, root, allowed);
+
       return;
     }
 
@@ -1443,5 +1493,47 @@ export class XMPPClient {
 
   public setInactive(): boolean {
     return this.setClientState("inactive");
+  }
+
+  public async pingServer(): Promise<PingResult> {
+    const iq = this.iq;
+    const socket = this.socket;
+
+    if (!iq || !socket || !this.isOnline || socket.readyState !== WebSocket.OPEN) {
+      throw new Error("Client is offline");
+    }
+
+    if (this.pingInFlight) {
+      return this.pingInFlight;
+    }
+
+    const request = sendPing(iq, this.options.domain, this.options.pingTimeout ?? 10000);
+
+    this.pingInFlight = request;
+
+    try {
+      const result = await request;
+
+      if (this.socket !== socket) {
+        throw new Error("Connection changed during ping");
+      }
+
+      this._lastPing = result;
+
+      this.consecutivePingFailures = 0;
+
+      console.log("XMPP Pong:", {
+        to: result.to,
+        latency: `${result.latency} ms`,
+      });
+
+      this.onPong?.(result);
+
+      return result;
+    } finally {
+      if (this.pingInFlight === request) {
+        this.pingInFlight = null;
+      }
+    }
   }
 }
