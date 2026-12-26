@@ -4,14 +4,14 @@ import { type ChatState, type ChatStateNotification, parseChatState, sendChatSta
 import type { MessageCorrection } from "./correction";
 import { type DiscoInfo, type DiscoItem, discoverInfo, discoverItems } from "./discovery";
 import { IQManager } from "./iq";
-import { MAMManager, type MAMQueryOptions, type MAMResult } from "./mam";
+import { type ArchivedMessage, MAMManager, type MAMQueryOptions, type MAMResult } from "./mam";
 import { type DisplayedMarker, parseDisplayedMarker, sendDisplayedMarker } from "./markers";
 import { type ChatMessage, parseMessage, type SendMessageOptions, sendMessage } from "./message";
 import { NS } from "./namespaces";
 import { type Presence, type PresenceOptions, parsePresence, sendPresence, sendUnavailablePresence } from "./presence";
 import { type ReactionUpdate, sendReactions } from "./reactions";
 import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
-import { MessageRecoveryQueue, type RecoverableMessage, type RecoveryEvent, type RecoveryReason } from "./recovery";
+import { MessageRecoveryQueue, type ReconciliationResult, type RecoverableMessage, type RecoveryEvent, type RecoveryReason } from "./recovery";
 import { createManagedSocket, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
@@ -102,6 +102,8 @@ export class XMPPClient {
   public onRecovery?: (event: RecoveryEvent) => void;
 
   public onRecoveryChange?: (messages: RecoverableMessage[]) => void;
+
+  public onReconciled?: (result: ReconciliationResult) => void;
 
   onCarbon?: (carbon: CarbonMessage) => void;
 
@@ -1205,5 +1207,35 @@ export class XMPPClient {
     this.sm.debugIgnoreAcknowledgements = true;
 
     console.warn("Simulating missing acknowledgements and unavailable session recovery");
+  }
+
+  public reconcileRecoveryQueue(messages: readonly ArchivedMessage[], recipient: string): ReconciliationResult {
+    if (!this._jid || this.recoveryQueue.size === 0) {
+      return {
+        checked: 0,
+        resolved: [],
+        remaining: this.recoveryQueue.size,
+      };
+    }
+
+    const result = this.recoveryQueue.reconcile(messages, this._jid, recipient);
+
+    if (result.checked === 0) {
+      return result;
+    }
+
+    console.log("MAM reconciliation:", {
+      checked: result.checked,
+      resolved: result.resolved.length,
+      remaining: result.remaining,
+    });
+
+    if (result.resolved.length > 0) {
+      this.onRecoveryChange?.(this.recoveryQueue.all);
+    }
+
+    this.onReconciled?.(result);
+
+    return result;
   }
 }
