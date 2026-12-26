@@ -29,6 +29,8 @@ interface MessageListProps {
   onCancelEdit: () => void;
 
   onSaveEdit: (message: ConversationMessage, body: string) => void;
+
+  onRetract: (message: ConversationMessage) => void;
 }
 
 interface ScrollAnchor {
@@ -56,6 +58,7 @@ export default function MessageList({
   onEdit,
   onCancelEdit,
   onSaveEdit,
+  onRetract,
 }: MessageListProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -280,75 +283,96 @@ export default function MessageList({
       <div ref={containerRef} onScroll={handleScroll} className="flex h-96 flex-col gap-3 overflow-y-auto rounded-xl border border-gray-200 p-4 [overflow-anchor:none] dark:border-neutral-700">
         {!loadingHistory && messages.length === 0 && <p className="m-auto text-sm text-gray-400">No messages yet</p>}
 
-        {messages.map((message) => (
-          <div
-            key={getMessageKey(message)}
-            data-message-key={getMessageKey(message)}
-            data-display-id={!message.isMine && message.markable ? message.id : undefined}
-            className={`flex shrink-0 flex-col gap-1 ${message.isMine ? "items-end" : "items-start"}`}
-          >
-            <span className="text-xs text-gray-500">{message.isMine ? "You" : message.from.split("/")[0]}</span>
+        {messages.map((message) =>
+          message.retractedAt ? (
+            <div key={message.id} className={`flex w-full ${message.isMine ? "justify-end" : "justify-start"}`}>
+              <div className="max-w-[75%] rounded-2xl border border-gray-200 bg-gray-100 px-4 py-3">
+                <p className="text-sm italic text-gray-500">{message.isMine ? "You unsent a message" : "This message was unsent"}</p>
 
-            <div className={`max-w-[90%] rounded-2xl px-4 py-2 ${message.isMine ? "rounded-br-sm bg-blue-600 text-white" : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"}`}>
-              {message.isMine && message.protocolId !== null && editingId === message.protocolId ? (
-                <MessageEditor key={message.protocolId} initialBody={message.body} onSave={(body) => onSaveEdit(message, body)} onCancel={onCancelEdit} />
-              ) : (
-                <div className={`max-w-[90%] rounded-2xl px-4 py-2 ${message.isMine ? "rounded-br-sm bg-blue-600 text-white" : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"}`}>
-                  {renderReply(message)}
-
-                  {isTrustedUploadUrl(message.body) ? <MessageAttachment key={message.body} url={message.body} isMine={message.isMine} /> : <p className="">{message.body}</p>}
+                <div className="mt-1 text-right text-xs text-gray-400">
+                  {message.timestamp.toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
                 </div>
-              )}
+              </div>
             </div>
+          ) : (
+            <div
+              key={getMessageKey(message)}
+              data-message-key={getMessageKey(message)}
+              data-display-id={!message.isMine && message.markable ? message.id : undefined}
+              className={`flex shrink-0 flex-col gap-1 ${message.isMine ? "items-end" : "items-start"}`}
+            >
+              <span className="text-xs text-gray-500">{message.isMine ? "You" : message.from.split("/")[0]}</span>
 
-            {message.replyTargetId && <MessageReactions myJid={myJid} users={reactions.get(message.replyTargetId)} onReact={(emoji) => onReact(message, emoji)} />}
+              <div className={`max-w-[90%] rounded-2xl px-4 py-2 ${message.isMine ? "rounded-br-sm bg-blue-600 text-white" : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"}`}>
+                {message.isMine && message.protocolId !== null && editingId === message.protocolId ? (
+                  <MessageEditor key={message.protocolId} initialBody={message.body} onSave={(body) => onSaveEdit(message, body)} onCancel={onCancelEdit} />
+                ) : (
+                  <div className={`max-w-[90%] rounded-2xl px-4 py-2 ${message.isMine ? "rounded-br-sm bg-blue-600 text-white" : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"}`}>
+                    {renderReply(message)}
 
-            <div className="flex items-center gap-1 text-xs text-gray-400">
-              {message.editedAt && (
-                <span title={`Edited ${message.editedAt.toLocaleString()}`} className="italic text-gray-400">
-                  edited
+                    {isTrustedUploadUrl(message.body) ? <MessageAttachment key={message.body} url={message.body} isMine={message.isMine} /> : <p className="">{message.body}</p>}
+                  </div>
+                )}
+              </div>
+
+              {message.replyTargetId && <MessageReactions myJid={myJid} users={reactions.get(message.replyTargetId)} onReact={(emoji) => onReact(message, emoji)} />}
+
+              <div className="flex items-center gap-1 text-xs text-gray-400">
+                {message.editedAt && (
+                  <span title={`Edited ${message.editedAt.toLocaleString()}`} className="italic text-gray-400">
+                    edited
+                  </span>
+                )}
+
+                <span>
+                  {message.timestamp.toLocaleString([], {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
                 </span>
-              )}
 
-              <span>
-                {message.timestamp.toLocaleString([], {
-                  month: "short",
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </span>
+                {message.isMine && message.deliveryStatus === "sent" && (
+                  <span title="Sent" role="img" aria-label="Sent">
+                    ✓
+                  </span>
+                )}
 
-              {message.isMine && message.deliveryStatus === "sent" && (
-                <span title="Sent" role="img" aria-label="Sent">
-                  ✓
-                </span>
-              )}
+                {message.isMine && message.deliveryStatus === "delivered" && (
+                  <span title="Delivered" role="img" aria-label="Delivered" className="tracking-[-3px]">
+                    ✓✓
+                  </span>
+                )}
 
-              {message.isMine && message.deliveryStatus === "delivered" && (
-                <span title="Delivered" role="img" aria-label="Delivered" className="tracking-[-3px]">
-                  ✓✓
-                </span>
-              )}
+                {message.isMine && message.deliveryStatus === "read" && (
+                  <span title="Displayed" role="img" aria-label="Displayed" className="tracking-[-3px] text-blue-500">
+                    ✓✓
+                  </span>
+                )}
 
-              {message.isMine && message.deliveryStatus === "read" && (
-                <span title="Displayed" role="img" aria-label="Displayed" className="tracking-[-3px] text-blue-500">
-                  ✓✓
-                </span>
-              )}
-
-              <button type="button" onClick={() => onReply(message)} disabled={!message.replyTargetId} className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500 disabled:opacity-40">
-                ↩ Reply
-              </button>
-
-              {message.isMine && message.protocolId !== null && message.protocolId === editableMessageId && editingId === null && !isTrustedUploadUrl(message.body) && (
-                <button type="button" onClick={() => onEdit(message)} className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500">
-                  Edit
+                <button type="button" onClick={() => onReply(message)} disabled={!message.replyTargetId} className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500 disabled:opacity-40">
+                  ↩ Reply
                 </button>
-              )}
+
+                {message.isMine && message.protocolId !== null && message.protocolId === editableMessageId && editingId === null && !isTrustedUploadUrl(message.body) && (
+                  <button type="button" onClick={() => onEdit(message)} className="ml-2 cursor-pointer text-xs font-medium hover:text-blue-500">
+                    Edit
+                  </button>
+                )}
+
+                {message.isMine && message.protocolId && !message.retractedAt && (
+                  <button type="button" onClick={() => onRetract(message)} className="cursor-pointer text-xs text-red-500 hover:text-red-700 hover:underline">
+                    Unsend
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          ),
+        )}
       </div>
     </div>
   );

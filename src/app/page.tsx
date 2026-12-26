@@ -12,6 +12,7 @@ import {
   applyCorrectionsToMessages,
   applyReaction,
   applyRetraction,
+  applyRetractionsToMessages,
   type ChatState,
   type ConnectionStatus,
   type ConversationMessage,
@@ -80,8 +81,10 @@ export default function Home() {
   const [retractions, setRetractions] = useState<RetractionState>(() => new Map());
 
   const displayedMessages = useMemo(() => {
-    return applyCorrectionsToMessages(messages, corrections);
-  }, [messages, corrections]);
+    const corrected = applyCorrectionsToMessages(messages, corrections);
+
+    return applyRetractionsToMessages(corrected, retractions);
+  }, [messages, corrections, retractions]);
 
   const latestOutgoing = useMemo(() => {
     return [...displayedMessages].reverse().find((message) => message.isMine);
@@ -439,6 +442,20 @@ export default function Home() {
       });
 
       console.table(items);
+
+      console.table({
+        messageArchive: info.features.has(NS.MAM),
+
+        messageCarbons: info.features.has(NS.CARBONS),
+
+        ping: info.features.has(NS.PING),
+
+        blocking: info.features.has(NS.BLOCKING),
+
+        messageRetraction: info.features.has(NS.RETRACT),
+
+        retractionTombstone: info.features.has(NS.RETRACT_TOMBSTONE),
+      });
 
       const services = items.filter((item) => item.node === null);
 
@@ -1002,6 +1019,53 @@ export default function Home() {
     client.dismissMessage(id);
   }
 
+  function handleRetractMessage(message: ConversationMessage) {
+    const client = clientRef.current;
+
+    if (!client?.isOnline || !client.jid) return;
+
+    if (!message.isMine) return;
+
+    if (message.retractedAt) return;
+
+    if (!message.protocolId) return;
+
+    if (getBareJid(message.from) !== getBareJid(client.jid)) {
+      return;
+    }
+
+    if (getBareJid(message.to) !== recipient) {
+      return;
+    }
+
+    const confirmed = window.confirm("Unsend this message? Some devices may retain a copy.");
+
+    if (!confirmed) return;
+
+    try {
+      const eventId = client.retractMessage({
+        to: recipient,
+        messageId: message.protocolId,
+      });
+
+      const retraction: MessageRetraction = {
+        targetId: message.protocolId,
+        eventId,
+        from: getBareJid(client.jid),
+        timestamp: new Date(),
+      };
+
+      setRetractions((previous) => applyRetraction(previous, retraction));
+
+      // Prevent accidental retry of the original message.
+      client.removeRecoverableMessage(message.protocolId);
+
+      console.log("Retraction sent:", retraction);
+    } catch (error) {
+      console.error("Retraction failed:", error);
+    }
+  }
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -1066,6 +1130,7 @@ export default function Home() {
             onEdit={handleEdit}
             onCancelEdit={cancelEdit}
             onSaveEdit={handleSaveEdit}
+            onRetract={handleRetractMessage}
           />
         </>
       )}

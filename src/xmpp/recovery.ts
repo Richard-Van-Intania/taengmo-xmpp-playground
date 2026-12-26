@@ -124,6 +124,12 @@ export class MessageRecoveryQueue {
 
     const children = Array.from(root.children);
 
+    const isRetraction = children.some((child) => child.namespaceURI === NS.RETRACT && child.localName === "retract");
+
+    if (isRetraction) {
+      return null;
+    }
+
     const body = children.find((child) => child.localName === "body" && child.namespaceURI === NS.CLIENT)?.textContent;
 
     if (!body?.trim()) {
