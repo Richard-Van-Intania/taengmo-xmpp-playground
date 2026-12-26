@@ -1,6 +1,7 @@
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
 import { type CarbonMessage, enableCarbons, isCarbonMessage, parseCarbonMessage } from "./carbons";
 import { type ChatState, type ChatStateNotification, parseChatState, sendChatState } from "./chat-state";
+import { type ClientState, sendClientState, supportsClientState } from "./client-state";
 import type { MessageCorrection } from "./correction";
 import { type DiscoInfo, type DiscoItem, discoverInfo, discoverItems } from "./discovery";
 import { IQManager } from "./iq";
@@ -80,6 +81,10 @@ export class XMPPClient {
 
   private debugSkipNextResume = false;
 
+  private _csiSupported = false;
+
+  private _clientState: ClientState = "active";
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -108,6 +113,8 @@ export class XMPPClient {
 
   public onRetraction?: (retraction: MessageRetraction) => void;
 
+  public onClientStateChange?: (state: ClientState) => void;
+
   onCarbon?: (carbon: CarbonMessage) => void;
 
   onReconnecting?: (info: { attempt: number; delay: number }) => void;
@@ -124,6 +131,14 @@ export class XMPPClient {
 
   public get recoveryQueueSize(): number {
     return this.recoveryQueue.size;
+  }
+
+  public get csiSupported(): boolean {
+    return this._csiSupported;
+  }
+
+  public get clientState(): ClientState {
+    return this._clientState;
   }
 
   public getRecoverableMessages(recipient: string): RecoverableMessage[] {
@@ -172,6 +187,9 @@ export class XMPPClient {
       socket = sk;
       this.sm = sm;
       this.smSupported = false;
+
+      this._csiSupported = false;
+      this._clientState = "active";
 
       sm.onAcknowledged = (stanzas) => {
         if (this.sm !== sm && this.previousSm !== sm) {
@@ -331,6 +349,9 @@ export class XMPPClient {
       this.recoverPreviousSession("reconnect-exhausted");
 
       this.setStatus("error");
+
+      this._csiSupported = false;
+      this._clientState = "active";
     };
   }
 
@@ -618,7 +639,9 @@ export class XMPPClient {
 
     this.smSupported = Array.from(root.children).some((child) => child.localName === "sm" && child.namespaceURI === NS.SM);
 
-    console.log("SM supported:", this.smSupported);
+    this._csiSupported = supportsClientState(root);
+
+    console.log("CSI supported:", this._csiSupported);
 
     const bind = root.getElementsByTagNameNS(NS.BIND, "bind");
 
@@ -880,6 +903,9 @@ export class XMPPClient {
     this.setStatus("disconnected");
 
     this.debugSkipNextResume = false;
+
+    this._csiSupported = false;
+    this._clientState = "active";
   }
 
   public sendChatState(to: string, state: ChatState): void {
@@ -1137,6 +1163,8 @@ export class XMPPClient {
     // Restore previous Carbons state.
     this._carbonsEnabled = this.previousCarbonsEnabled;
 
+    this._clientState = "active";
+
     // Use the new IQ manager for future MAM queries.
     this.mam = new MAMManager(iq, previousJid);
 
@@ -1385,5 +1413,44 @@ export class XMPPClient {
     }
 
     return sendRetraction(this.socket, options);
+  }
+
+  public setClientState(state: ClientState): boolean {
+    const socket = this.socket;
+
+    if (!socket || !this.isOnline) {
+      return false;
+    }
+
+    if (socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+
+    if (!this._csiSupported) {
+      return false;
+    }
+
+    // Prevent duplicate CSI transmissions.
+    if (this._clientState === state) {
+      return false;
+    }
+
+    sendClientState(socket, state);
+
+    this._clientState = state;
+
+    console.log("CSI state:", state);
+
+    this.onClientStateChange?.(state);
+
+    return true;
+  }
+
+  public setActive(): boolean {
+    return this.setClientState("active");
+  }
+
+  public setInactive(): boolean {
+    return this.setClientState("inactive");
   }
 }

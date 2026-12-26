@@ -586,13 +586,9 @@ export default function Home() {
     setRetractions(new Map());
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: <>
   useEffect(() => {
-    return () => {
-      clientRef.current?.disconnect();
-      clientRef.current = null;
-      setRecoverableMessages([]);
-      setRetractions(new Map());
-    };
+    return disconnect;
   }, []);
 
   async function loadHistory(client: XMPPClient, recipient: string, before?: string) {
