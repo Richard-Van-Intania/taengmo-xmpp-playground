@@ -73,6 +73,8 @@ export default function Home() {
 
   const [recoverableMessages, setRecoverableMessages] = useState<RecoverableMessage[]>([]);
 
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+
   const displayedMessages = useMemo(() => {
     return applyCorrectionsToMessages(messages, corrections);
   }, [messages, corrections]);
@@ -879,6 +881,34 @@ export default function Home() {
       size: uploaded.size,
       contentType: uploaded.contentType,
     });
+  }
+
+  function handleRetryMessage(id: string) {
+    const client = clientRef.current;
+
+    if (!client?.isOnline) return;
+
+    setRecoveryError(null);
+
+    try {
+      const retried = client.retryMessage(id);
+
+      if (!retried) {
+        console.log("Message already resolved or retry in progress");
+      }
+    } catch (error) {
+      setRecoveryError(error instanceof Error ? error.message : "Unable to retry message");
+    }
+  }
+
+  function handleDismissMessage(id: string) {
+    const client = clientRef.current;
+
+    if (!client) return;
+
+    setRecoveryError(null);
+
+    client.dismissMessage(id);
   }
 
   return (
