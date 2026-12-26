@@ -1538,4 +1538,149 @@ export class XMPPClient {
       }
     }
   }
+
+  private getPingInterval(): number {
+    if (this._clientState === "inactive") {
+      return this.options.inactivePingInterval ?? 300000;
+    }
+
+    return this.options.pingInterval ?? 60000;
+  }
+
+  private clearPingTimer(): void {
+    if (this.pingTimer !== null) {
+      clearTimeout(this.pingTimer);
+
+      this.pingTimer = null;
+    }
+  }
+
+  private startAutoPing(): void {
+    this.stopAutoPing();
+
+    if (this.options.autoPing === false) return;
+
+    this.lastIncomingAt = performance.now();
+
+    this.consecutivePingFailures = 0;
+
+    this.scheduleNextPing();
+
+    console.log("Automatic XMPP Ping started:", {
+      interval: this.getPingInterval(),
+      timeout: this.options.pingTimeout ?? 10000,
+    });
+  }
+
+  private stopAutoPing(): void {
+    this.clearPingTimer();
+
+    this.pingGeneration += 1;
+
+    this.pingInFlight = null;
+
+    this.consecutivePingFailures = 0;
+  }
+
+  private scheduleNextPing(delay?: number): void {
+    this.clearPingTimer();
+
+    if (this.options.autoPing === false) return;
+
+    if (!this.isOnline) return;
+
+    const generation = this.pingGeneration;
+
+    const interval = delay ?? this.getPingInterval();
+
+    this.pingTimer = setTimeout(() => {
+      this.pingTimer = null;
+
+      if (generation !== this.pingGeneration) {
+        return;
+      }
+
+      void this.runAutoPing();
+    }, interval);
+  }
+
+  private async runAutoPing(): Promise<void> {
+    const socket = this.socket;
+
+    const generation = this.pingGeneration;
+
+    if (!socket || !this.isOnline || socket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    const interval = this.getPingInterval();
+
+    const idleFor = performance.now() - this.lastIncomingAt;
+
+    // Recent incoming traffic already confirms
+    // that the connection is alive.
+    if (this.consecutivePingFailures === 0 && idleFor < interval) {
+      this.scheduleNextPing(Math.max(1000, interval - idleFor));
+
+      return;
+    }
+
+    const activityBeforePing = this.lastIncomingAt;
+
+    let nextDelay: number | undefined;
+
+    try {
+      console.log("Sending automatic XMPP ping");
+
+      await this.pingServer();
+    } catch (error) {
+      if (this.socket !== socket || generation !== this.pingGeneration || this.manualDisconnect) {
+        return;
+      }
+
+      if (error instanceof IQTimeoutError) {
+        // The server may acknowledge the IQ through SM
+        // without returning a pong. Incoming traffic
+        // still demonstrates transport activity.
+        if (this.lastIncomingAt > activityBeforePing) {
+          console.warn("Ping timed out, but incoming traffic was received");
+
+          this.consecutivePingFailures = 0;
+
+          return;
+        }
+
+        this.consecutivePingFailures += 1;
+
+        console.warn("XMPP Ping timeout:", {
+          failures: this.consecutivePingFailures,
+        });
+
+        this.onPingTimeout?.(this.consecutivePingFailures);
+
+        const maximum = this.options.maxPingFailures ?? 2;
+
+        if (this.consecutivePingFailures >= maximum) {
+          console.warn("Closing unresponsive XMPP connection");
+
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.close(4004, "XMPP Ping timeout");
+          }
+
+          return;
+        }
+
+        // Retry sooner after a timeout.
+        nextDelay = 5000;
+      } else {
+        // IQ error responses do not automatically
+        // indicate transport failure.
+        console.warn("XMPP Ping failed:", error);
+      }
+    } finally {
+      if (this.socket === socket && generation === this.pingGeneration && this.isOnline && socket.readyState === WebSocket.OPEN) {
+        this.scheduleNextPing(nextDelay);
+      }
+    }
+  }
 }
