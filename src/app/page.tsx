@@ -6,11 +6,12 @@ import FileUpload from "@/components/FileUpload";
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import MessageRecoveryPanel from "@/components/MessageRecoveryPanel";
-import type { UploadService } from "@/xmpp";
+import type { MessageRetraction, RetractionState, UploadService } from "@/xmpp";
 import {
   applyCorrection,
   applyCorrectionsToMessages,
   applyReaction,
+  applyRetraction,
   type ChatState,
   type ConnectionStatus,
   type ConversationMessage,
@@ -75,6 +76,8 @@ export default function Home() {
   const [recoverableMessages, setRecoverableMessages] = useState<RecoverableMessage[]>([]);
 
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
+
+  const [retractions, setRetractions] = useState<RetractionState>(() => new Map());
 
   const displayedMessages = useMemo(() => {
     return applyCorrectionsToMessages(messages, corrections);
@@ -272,6 +275,27 @@ export default function Home() {
         body: message.body,
       });
 
+      if (message.retractId && message.from) {
+        const retraction: MessageRetraction = {
+          targetId: message.retractId,
+
+          eventId: message.id ?? message.originId ?? crypto.randomUUID(),
+
+          from: getBareJid(message.from),
+
+          timestamp: message.delayStamp ? new Date(message.delayStamp) : new Date(),
+        };
+
+        console.log("Carbon retraction:", {
+          direction,
+          retraction,
+        });
+
+        setRetractions((previous) => applyRetraction(previous, retraction));
+
+        return;
+      }
+
       if (message.reaction && message.from) {
         const reaction = message.reaction;
         const from = message.from.split("/")[0];
@@ -387,6 +411,14 @@ export default function Home() {
           })),
         );
       }
+    };
+
+    client.onRetraction = (retraction) => {
+      if (clientRef.current !== client) return;
+
+      if (retraction.from !== recipient) return;
+
+      setRetractions((previous) => applyRetraction(previous, retraction));
     };
 
     client.openConnection();
@@ -530,6 +562,7 @@ export default function Home() {
     clientRef.current?.disconnect();
     clientRef.current = null;
     setRecoverableMessages([]);
+    setRetractions(new Map());
   }
 
   useEffect(() => {
@@ -537,6 +570,7 @@ export default function Home() {
       clientRef.current?.disconnect();
       clientRef.current = null;
       setRecoverableMessages([]);
+      setRetractions(new Map());
     };
   }, []);
 
@@ -563,6 +597,61 @@ export default function Home() {
 
       client.reconcileRecoveryQueue(result.messages, recipient);
       // client.reconcileRecoveryQueue([], recipient);
+
+      // XEP-0424 — Restore archived retractions
+
+      const archivedRetractions: MessageRetraction[] = [];
+
+      for (const archived of result.messages) {
+        if (archived.type !== "chat" || !archived.from || !archived.to) {
+          continue;
+        }
+
+        const sender = getBareJid(archived.from);
+        const receiver = getBareJid(archived.to);
+        const myBareJid = getBareJid(myJid);
+
+        const belongsToConversation = (sender === myBareJid && receiver === recipient) || (sender === recipient && receiver === myBareJid);
+
+        if (!belongsToConversation) continue;
+
+        if (archived.retractId) {
+          archivedRetractions.push({
+            targetId: archived.retractId,
+            eventId: archived.id ?? archived.archiveId,
+            from: sender,
+            timestamp: archived.timestamp,
+          });
+
+          continue;
+        }
+
+        if (archived.tombstone && archived.id) {
+          archivedRetractions.push({
+            targetId: archived.replaceId ?? archived.id,
+
+            eventId: archived.tombstone.eventId ?? archived.archiveId,
+
+            from: sender,
+
+            timestamp: archived.tombstone.stamp ? new Date(archived.tombstone.stamp) : archived.timestamp,
+          });
+        }
+      }
+
+      if (archivedRetractions.length > 0) {
+        setRetractions((previous) => {
+          let next = previous;
+
+          for (const retraction of archivedRetractions) {
+            next = applyRetraction(next, retraction);
+          }
+
+          return next;
+        });
+
+        console.log("Archived retractions restored:", archivedRetractions.length);
+      }
 
       // XEP-0308 — Restore archived corrections
 
