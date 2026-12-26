@@ -116,7 +116,7 @@ export default function Home() {
       maxReconnectAttempts: Infinity,
 
       smMaxPending: 1000,
-      smAckTimeout: 6000,
+      smAckTimeout: 30000,
     });
 
     clientRef.current = client;
@@ -561,8 +561,8 @@ export default function Home() {
         return;
       }
 
-      // client.reconcileRecoveryQueue(result.messages, recipient);
-      client.reconcileRecoveryQueue([], recipient);
+      client.reconcileRecoveryQueue(result.messages, recipient);
+      // client.reconcileRecoveryQueue([], recipient);
 
       // XEP-0308 — Restore archived corrections
 
