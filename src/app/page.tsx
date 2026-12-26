@@ -554,8 +554,6 @@ export default function Home() {
         before,
       });
 
-      if (clientRef.current !== client) return;
-
       if (clientRef.current !== client || !client.isOnline) {
         return;
       }
