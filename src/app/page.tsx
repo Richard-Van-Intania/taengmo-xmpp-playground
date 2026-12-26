@@ -365,6 +365,27 @@ export default function Home() {
       setRecoverableMessages(messages.filter((message) => message.to === recipient));
     };
 
+    client.onReconciled = (result) => {
+      if (clientRef.current !== client) return;
+
+      console.log("Recovery reconciliation completed:", {
+        checked: result.checked,
+        resolved: result.resolved.length,
+        remaining: result.remaining,
+      });
+
+      if (result.resolved.length > 0) {
+        console.table(
+          result.resolved.map((message) => ({
+            id: message.id,
+            originId: message.originId,
+            to: message.to,
+            status: "archived",
+          })),
+        );
+      }
+    };
+
     client.openConnection();
   }
 
@@ -533,9 +554,13 @@ export default function Home() {
         before,
       });
 
+      if (clientRef.current !== client) return;
+
       if (clientRef.current !== client || !client.isOnline) {
         return;
       }
+
+      client.reconcileRecoveryQueue(result.messages, recipient);
 
       // XEP-0308 — Restore archived corrections
 
