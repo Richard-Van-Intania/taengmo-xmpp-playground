@@ -1,3 +1,4 @@
+import type { ArchivedMessage } from "./mam";
 import { NS } from "./namespaces";
 import type { PendingStanza } from "./stream-management";
 
@@ -21,6 +22,12 @@ export type RecoveryReason = "resume-failed" | "session-expired" | "sm-unavailab
 export interface RecoveryEvent {
   reason: RecoveryReason;
   messages: RecoverableMessage[];
+}
+
+export interface ReconciliationResult {
+  checked: number;
+  resolved: RecoverableMessage[];
+  remaining: number;
 }
 
 export class MessageRecoveryQueue {
@@ -136,6 +143,54 @@ export class MessageRecoveryQueue {
       recoveredAt: new Date(),
       status: "uncertain",
       attempts: 0,
+    };
+  }
+
+  public reconcile(archivedMessages: readonly ArchivedMessage[], myJid: string, recipient: string): ReconciliationResult {
+    const myBareJid = myJid.split("/")[0];
+    const recipientBareJid = recipient.split("/")[0];
+
+    const candidates = this.getByRecipient(recipientBareJid).filter((message) => message.from === myBareJid);
+
+    const resolved: RecoverableMessage[] = [];
+
+    if (candidates.length === 0) {
+      return {
+        checked: 0,
+        resolved: [],
+        remaining: 0,
+      };
+    }
+
+    const outgoing = archivedMessages.filter((message) => {
+      const from = message.from?.split("/")[0];
+      const to = message.to?.split("/")[0];
+
+      return message.type === "chat" && from === myBareJid && to === recipientBareJid && !message.reaction && !message.replaceId && message.body !== null;
+    });
+
+    for (const candidate of candidates) {
+      const found = outgoing.some((archived) => {
+        // Prefer origin-id when both messages have it.
+        if (candidate.originId && archived.originId) {
+          return candidate.originId === archived.originId;
+        }
+
+        // Fall back to the original message ID.
+        return candidate.id === archived.id;
+      });
+
+      if (!found) continue;
+
+      this.messages.delete(candidate.id);
+
+      resolved.push(candidate);
+    }
+
+    return {
+      checked: candidates.length,
+      resolved,
+      remaining: candidates.length - resolved.length,
     };
   }
 }
