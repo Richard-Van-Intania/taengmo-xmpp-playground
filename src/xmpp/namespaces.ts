@@ -44,4 +44,7 @@ export const NS = {
   MUC: "http://jabber.org/protocol/muc",
   PUBSUB: "http://jabber.org/protocol/pubsub",
   ROSTER: "jabber:iq:roster",
+
+  // XMPP Ping (XEP-0199)
+  STANZAS: "urn:ietf:params:xml:ns:xmpp-stanzas",
 } as const;

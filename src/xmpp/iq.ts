@@ -53,7 +53,7 @@ export class IQManager {
       const timer = setTimeout(() => {
         this.pending.delete(id);
 
-        reject(new Error(`IQ request timeout: ${id}`));
+        reject(new IQTimeoutError(id));
       }, timeout);
 
       this.pending.set(id, {
@@ -139,5 +139,13 @@ export class IQManager {
 
   get pendingCount(): number {
     return this.pending.size;
+  }
+}
+
+export class IQTimeoutError extends Error {
+  constructor(id: string) {
+    super(`IQ request timed out: ${id}`);
+
+    this.name = "IQTimeoutError";
   }
 }
