@@ -148,25 +148,32 @@ export default function Home() {
 
       if (status === "disconnected" || status === "error") {
         setJid(null);
+
+        setCsiSupported(false);
+
+        setClientState("active");
       }
     };
 
     client.onOnline = (jid) => {
+      if (clientRef.current !== client) return;
+
       console.log("Online:", jid);
+
       console.log("Carbons enabled:", client.carbonsEnabled);
 
-      console.log("Stream Management:", {
-        enabled: client.streamManagement?.enabled,
-        resumable: client.streamManagement?.resumable,
-        max: client.streamManagement?.max,
-        sent: client.streamManagement?.sent,
-        received: client.streamManagement?.received,
-        pending: client.streamManagement?.pending,
-      });
+      console.log("CSI supported:", client.csiSupported);
 
       setJid(jid);
 
+      setCsiSupported(client.csiSupported);
+
+      setClientState(client.clientState);
+
+      syncClientVisibility(client);
+
       void discoverServices(client);
+
       void loadHistory(client, recipient);
     };
 
@@ -367,16 +374,11 @@ export default function Home() {
 
       setReconnectInfo(null);
 
-      const sm = client.streamManagement;
+      setCsiSupported(client.csiSupported);
 
-      console.table({
-        enabled: sm?.enabled,
-        resumable: sm?.resumable,
-        sent: sm?.sent,
-        received: sm?.received,
-        acknowledged: sm?.acknowledged,
-        pending: sm?.pending,
-      });
+      setClientState(client.clientState);
+
+      syncClientVisibility(client);
     };
 
     client.onRecovery = ({ reason, messages }) => {
@@ -430,6 +432,12 @@ export default function Home() {
       if (retraction.from !== recipient) return;
 
       setRetractions((previous) => applyRetraction(previous, retraction));
+    };
+
+    client.onClientStateChange = (state) => {
+      if (clientRef.current !== client) return;
+
+      setClientState(state);
     };
 
     client.openConnection();
@@ -1130,6 +1138,18 @@ export default function Home() {
 
       <p>Recipient: {recipient || "-"}</p>
 
+      {status === "online" && (
+        <div className="flex items-center gap-2 text-sm">
+          <span>Client State:</span>
+
+          {!csiSupported ? (
+            <span className="rounded-full bg-gray-100 px-3 py-1 text-gray-600">Unsupported</span>
+          ) : (
+            <span className={clientState === "active" ? "rounded-full bg-green-100 px-3 py-1 text-green-700" : "rounded-full bg-amber-100 px-3 py-1 text-amber-700"}>{clientState === "active" ? "Active" : "Inactive"}</span>
+          )}
+        </div>
+      )}
+
       <ConnectDialog onConnect={connect} disabled={status !== "disconnected" && status !== "error"} />
 
       <button type="button" onClick={disconnect} disabled={status === "disconnected"} className="cursor-pointer rounded bg-red-600 px-4 py-2 text-white disabled:opacity-50">
@@ -1261,6 +1281,28 @@ export default function Home() {
         <button type="button" disabled={status !== "online"} onClick={() => clientRef.current?.simulateRecoveryFailure()} className="cursor-pointer rounded bg-rose-600 px-4 py-2 text-white disabled:opacity-50">
           Simulate Recovery Failure
         </button>
+      )}
+
+      {process.env.NODE_ENV === "development" && (
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={status !== "online" || !csiSupported || clientState === "active"}
+            onClick={() => clientRef.current?.setActive()}
+            className="cursor-pointer rounded bg-green-600 px-4 py-2 text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Set Active
+          </button>
+
+          <button
+            type="button"
+            disabled={status !== "online" || !csiSupported || clientState === "inactive"}
+            onClick={() => clientRef.current?.setInactive()}
+            className="cursor-pointer rounded bg-amber-600 px-4 py-2 text-white disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Set Inactive
+          </button>
+        </div>
       )}
     </main>
   );
