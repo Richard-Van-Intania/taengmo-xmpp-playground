@@ -1,4 +1,5 @@
 export * from "./authentication";
+export * from "./blocking";
 export * from "./carbons";
 export * from "./chat-state";
 export * from "./client-state";
