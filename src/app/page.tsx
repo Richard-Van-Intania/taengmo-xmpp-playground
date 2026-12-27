@@ -1603,6 +1603,19 @@ export default function Home() {
           </button>
         </div>
       )}
+
+      {process.env.NODE_ENV === "development" && (
+        <button
+          type="button"
+          disabled={status !== "online" || !blocklistLoaded}
+          onClick={() => {
+            void clientRef.current?.block(["bob@localhost", "charlie@localhost", "david@localhost"]).catch(console.error);
+          }}
+          className="cursor-pointer rounded bg-red-600 px-4 py-2 text-white disabled:opacity-50"
+        >
+          Block 3 Users
+        </button>
+      )}
     </main>
   );
 }
