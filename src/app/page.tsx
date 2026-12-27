@@ -53,7 +53,11 @@ export default function Home() {
 
   const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set());
 
-  const [recipient, setRecipient] = useState("");
+  const [recipient, setRecipient] = useState<string | null>(null);
+
+  const recipientRef = useRef<string | null>(null);
+
+  const conversationVersionRef = useRef(0);
 
   const [replyTo, setReplyTo] = useState<ConversationMessage | null>(null);
 
@@ -120,12 +124,47 @@ export default function Home() {
     return [...displayedMessages].reverse().find((message) => message.isMine);
   }, [displayedMessages]);
 
+  const [activity, setActivity] = useState<string[]>([]);
+
+  function noteActivity(peer: string) {
+    setActivity((previous) => (previous.includes(peer) ? previous : [...previous, peer]));
+  }
+
+  function selectConversation(contact: string) {
+    const client = clientRef.current;
+    const next = getBareJid(contact);
+    if (!client?.isOnline || !client.jid || !next || next === recipientRef.current) return;
+
+    conversationVersionRef.current++;
+    recipientRef.current = next;
+    setRecipient(next);
+    setMessages([]);
+    setTypingUsers(new Set());
+    setReplyTo(null);
+    resetPagination();
+    resetReactions();
+    resetCorrections();
+    setRetractions(new Map());
+    setRecoveryError(null);
+    setActivity((previous) => previous.filter((peer) => peer !== next));
+
+    console.log("Conversation selected:", next);
+    void loadHistory(client, next);
+  }
+
   function connect({ username, password, recipient }: ConnectCredentials) {
     clientRef.current?.disconnect();
 
     setRecoverableMessages([]);
 
+    setActivity([]);
+    setRecoveryError(null);
+    setRetractions(new Map());
+    recipientRef.current = recipient;
+
     setRecipient(recipient);
+
+    conversationVersionRef.current++;
     setMessages([]);
     setTypingUsers(new Set());
     setReplyTo(null);
@@ -201,6 +240,8 @@ export default function Home() {
       }
 
       if (status === "reconnecting") {
+        conversationVersionRef.current++;
+        resetPagination();
         setBlocklistLoaded(false);
       }
 
@@ -216,6 +257,7 @@ export default function Home() {
 
       if (status === "disconnected" || status === "error") {
         setRoster([]);
+        setActivity([]);
       }
     };
 
@@ -238,7 +280,8 @@ export default function Home() {
 
       void discoverServices(client);
 
-      void loadHistory(client, recipient);
+      const peer = recipientRef.current;
+      if (peer) void loadHistory(client, peer);
 
       void loadBlocklist(client);
     };
@@ -252,7 +295,11 @@ export default function Home() {
 
       if (!incoming) return;
 
-      if (incoming.from !== recipient) return;
+      const peer = getBareJid(incoming.from);
+      if (peer !== recipientRef.current) {
+        if (!client.isBlocked(peer)) noteActivity(peer);
+        return;
+      }
 
       setMessages((previous) => mergeMessages(previous, [incoming]));
     };
@@ -266,7 +313,8 @@ export default function Home() {
     };
 
     client.onChatState = (notification) => {
-      if (notification.from.split("/")[0] !== recipient) {
+      if (clientRef.current !== client) return;
+      if (notification.from.split("/")[0] !== recipientRef.current) {
         return;
       }
 
@@ -290,7 +338,7 @@ export default function Home() {
     client.onReceipt = (receipt) => {
       if (clientRef.current !== client) return;
 
-      if (getBareJid(receipt.from) !== recipient) {
+      if (getBareJid(receipt.from) !== recipientRef.current) {
         return;
       }
 
@@ -302,7 +350,7 @@ export default function Home() {
     client.onDisplayed = (marker) => {
       if (clientRef.current !== client) return;
 
-      if (getBareJid(marker.from) !== recipient) {
+      if (getBareJid(marker.from) !== recipientRef.current) {
         return;
       }
 
@@ -314,7 +362,7 @@ export default function Home() {
     client.onReaction = (reaction) => {
       if (clientRef.current !== client) return;
 
-      if (getBareJid(reaction.from) !== recipient) {
+      if (getBareJid(reaction.from) !== recipientRef.current) {
         return;
       }
 
@@ -326,7 +374,7 @@ export default function Home() {
     client.onCorrection = (correction) => {
       if (clientRef.current !== client) return;
 
-      if (getBareJid(correction.from) !== recipient) {
+      if (getBareJid(correction.from) !== recipientRef.current) {
         return;
       }
 
@@ -342,7 +390,10 @@ export default function Home() {
 
       const peer = direction === "sent" ? message.to?.split("/")[0] : message.from?.split("/")[0];
 
-      if (peer !== recipient) return;
+      if (peer !== recipientRef.current) {
+        if (peer && direction === "received" && message.body && !client.isBlocked(peer)) noteActivity(peer);
+        return;
+      }
 
       console.log("Message Carbon:", {
         direction,
@@ -435,6 +486,8 @@ export default function Home() {
       if (clientRef.current !== client) return;
 
       console.log("Session resumed:", jid);
+      const peer = recipientRef.current;
+      if (peer) void loadHistory(client, peer);
 
       setJid(jid);
 
@@ -470,7 +523,7 @@ export default function Home() {
     client.onRecoveryChange = (messages) => {
       if (clientRef.current !== client) return;
 
-      setRecoverableMessages(messages.filter((message) => message.to === recipient));
+      setRecoverableMessages([...messages]);
     };
 
     client.onReconciled = (result) => {
@@ -497,7 +550,7 @@ export default function Home() {
     client.onRetraction = (retraction) => {
       if (clientRef.current !== client) return;
 
-      if (retraction.from !== recipient) return;
+      if (getBareJid(retraction.from) !== recipientRef.current) return;
 
       setRetractions((previous) => applyRetraction(previous, retraction));
     };
@@ -655,7 +708,7 @@ export default function Home() {
   function handleSendMessage(body: string) {
     const client = clientRef.current;
 
-    if (!client?.isOnline || !client.jid || !recipient) {
+    if (!client?.isOnline || !client.jid || !recipient || recipient !== recipientRef.current) {
       return;
     }
 
@@ -715,7 +768,7 @@ export default function Home() {
   }
 
   function handleChatState(state: ChatState) {
-    if (!recipient) return;
+    if (!recipient || recipient !== recipientRef.current) return;
 
     clientRef.current?.sendChatState(recipient, state);
   }
@@ -738,12 +791,16 @@ export default function Home() {
 
   async function loadHistory(client: XMPPClient, recipient: string, before?: string) {
     if (!client.isOnline || !client.jid) return;
+    if (recipientRef.current !== recipient) return;
     if (historyLoadingRef.current) return;
     if (before && !hasMoreHistoryRef.current) return;
 
     const myJid = client.jid;
 
+    const version = conversationVersionRef.current;
+
     historyLoadingRef.current = true;
+
     setLoadingHistory(true);
 
     try {
@@ -753,19 +810,7 @@ export default function Home() {
         before,
       });
 
-      console.table(
-        result.messages.map((message) => ({
-          id: message.id,
-          originId: message.originId,
-          from: message.from,
-          body: message.body,
-          reply: message.reply,
-          replyId: message.reply?.id,
-          archiveId: message.archiveId,
-        })),
-      );
-
-      if (clientRef.current !== client || !client.isOnline) {
+      if (clientRef.current !== client || !client.isOnline || recipientRef.current !== recipient || conversationVersionRef.current !== version) {
         return;
       }
 
@@ -915,12 +960,13 @@ export default function Home() {
         hasMore,
       });
     } catch (error) {
-      if (clientRef.current === client) {
+      if (clientRef.current === client && conversationVersionRef.current === version) {
         console.error("History loading failed:", error);
       }
     } finally {
-      if (clientRef.current === client) {
+      if (clientRef.current === client && conversationVersionRef.current === version) {
         historyLoadingRef.current = false;
+
         setLoadingHistory(false);
       }
     }
@@ -952,7 +998,7 @@ export default function Home() {
   function handleDisplayed(messageId: string): boolean {
     const client = clientRef.current;
 
-    if (!client?.isOnline || !recipient) {
+    if (!client?.isOnline || !recipient || recipient !== recipientRef.current) {
       return false;
     }
 
@@ -1098,6 +1144,7 @@ export default function Home() {
       throw new Error("Upload service unavailable");
     }
 
+    const version = conversationVersionRef.current;
     const uploaded = await client.uploadFile({
       file,
       service: uploadService,
@@ -1106,6 +1153,9 @@ export default function Home() {
     });
 
     signal.throwIfAborted();
+    if (version !== conversationVersionRef.current || recipient !== recipientRef.current) {
+      throw new Error("Conversation changed during upload");
+    }
 
     if (clientRef.current !== client || !client.isOnline || !client.jid) {
       throw new Error("Connection changed during upload");
@@ -1393,7 +1443,7 @@ export default function Home() {
     await client.loadRoster();
   }
 
-  const messagingDisabled = status !== "online" || !blocklistLoaded || isRecipientBlocked || blockingLoading;
+  const messagingDisabled = !recipient || status !== "online" || !blocklistLoaded || isRecipientBlocked || blockingLoading;
 
   return (
     <main className="flex flex-col items-center gap-4 p-10">
@@ -1451,7 +1501,27 @@ export default function Home() {
         </div>
       )}
 
-      <RosterPanel key={`roster-${jid ?? "offline"}`} contacts={roster} blockedJids={blockedJids} disabled={status !== "online"} onSave={handleSaveContact} onRemove={handleRemoveContact} onRefresh={handleRefreshRoster} />
+      {status === "online" && activity.length > 0 && (
+        <div aria-live="polite" className="flex flex-wrap items-center gap-2">
+          New messages
+          {activity.map((peer) => (
+            <button type="button" key={peer} className="rounded bg-blue-100 px-3 py-1 text-blue-900" onClick={() => selectConversation(peer)}>
+              {peer}
+            </button>
+          ))}
+        </div>
+      )}
+      <RosterPanel
+        selectedJid={recipient}
+        onSelect={selectConversation}
+        key={`roster-${jid ?? "offline"}`}
+        contacts={roster}
+        blockedJids={blockedJids}
+        disabled={status !== "online"}
+        onSave={handleSaveContact}
+        onRemove={handleRemoveContact}
+        onRefresh={handleRefreshRoster}
+      />
 
       {status === "online" && (
         <BlocklistPanel
@@ -1494,7 +1564,7 @@ export default function Home() {
       </button>
 
       <MessageRecoveryPanel
-        messages={recoverableMessages}
+        messages={recoverableMessages.filter((message) => getBareJid(message.to) === recipient)}
         disabled={messagingDisabled || loadingHistory || !clientRef.current?.streamManagement?.enabled}
         error={recoveryError}
         onRetry={handleRetryMessage}
@@ -1531,7 +1601,7 @@ export default function Home() {
           </div>
 
           <MessageList
-            key={jid}
+            key={`list-${jid}-${recipient}`}
             messages={displayedMessages}
             loadingHistory={loadingHistory}
             hasMoreHistory={hasMoreHistory}
@@ -1571,11 +1641,11 @@ export default function Home() {
         </div>
       )}
 
-      <FileUpload key={`upload-${jid ?? "offline"}`} service={uploadService} onUpload={handleUploadFile} disabled={messagingDisabled || editingId !== null || replyTo !== null} />
+      <FileUpload key={`upload-${jid ?? "offline"}-${recipient}`} service={uploadService} onUpload={handleUploadFile} disabled={messagingDisabled || editingId !== null || replyTo !== null} />
 
       {isRecipientBlocked && <div className="w-full max-w-2xl rounded-xl border border-red-200 bg-red-50 p-4 text-center text-sm text-red-700">You've blocked communication with {recipient}. Unblock them to continue messaging.</div>}
 
-      <MessageInput key={`message-${jid ?? "offline"}`} onSend={handleSendMessage} onChatState={handleChatState} disabled={messagingDisabled || editingId !== null} />
+      <MessageInput key={`message-${jid ?? "offline"}-${recipient}`} onSend={handleSendMessage} onChatState={handleChatState} disabled={messagingDisabled || editingId !== null} />
 
       <button
         type="button"

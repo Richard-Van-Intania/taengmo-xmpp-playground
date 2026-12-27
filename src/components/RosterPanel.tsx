@@ -1,11 +1,12 @@
 "use client";
 
 import { type FormEvent, useState } from "react";
-
 import type { RosterItem, SaveRosterItemOptions } from "@/xmpp";
 
 interface Props {
   contacts: RosterItem[];
+  selectedJid: string | null;
+  onSelect: (jid: string) => void;
   disabled: boolean;
   blockedJids: ReadonlySet<string>;
   onSave: (options: SaveRosterItemOptions) => Promise<void>;
@@ -13,154 +14,130 @@ interface Props {
   onRefresh: () => Promise<void>;
 }
 
-export default function RosterPanel({ contacts, disabled, blockedJids, onSave, onRemove, onRefresh }: Props) {
-  const [jid, setJid] = useState("");
-  const [name, setName] = useState("");
-  const [groups, setGroups] = useState("");
-
-  const [editing, setEditing] = useState(false);
+export default function RosterPanel({ contacts, selectedJid, onSelect, disabled, blockedJids, onSave, onRemove, onRefresh }: Props) {
+  const [editing, setEditing] = useState<RosterItem | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  function resetForm() {
-    setJid("");
-    setName("");
-    setGroups("");
-    setEditing(false);
-    setError(null);
-  }
-
-  function editContact(contact: RosterItem) {
-    setJid(contact.jid);
-    setName(contact.name ?? "");
-    setGroups(contact.groups.join(", "));
-    setEditing(true);
-    setError(null);
-  }
-
+  const [error, setError] = useState("");
+  const locked = busy || disabled;
   async function run(action: () => Promise<void>) {
-    if (busy || disabled) return;
-
+    if (locked) return;
     setBusy(true);
-    setError(null);
-
+    setError("");
     try {
       await action();
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   }
-
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
+  function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const data = new FormData(form);
+    const jid = String(data.get("jid")).trim();
     void run(async () => {
-      const contactJid = jid.trim();
-
-      if (!editing && contacts.some((contact) => contact.jid === contactJid)) {
-        throw new Error("Contact already exists");
-      }
-
+      if (!editing && contacts.some((c) => c.jid === jid)) throw new Error("Contact already exists");
       await onSave({
-        jid: contactJid,
-        name: name.trim(),
-        groups: groups
+        jid,
+        name: String(data.get("name")).trim(),
+        groups: String(data.get("groups"))
           .split(",")
-          .map((group) => group.trim())
+          .map((g) => g.trim())
           .filter(Boolean),
       });
-
-      resetForm();
+      form.reset();
+      setEditing(null);
     });
   }
-
-  function handleRemove(contact: RosterItem) {
-    if (!window.confirm(`Remove ${contact.jid}? This can also cancel presence subscriptions.`)) {
-      return;
-    }
-
-    void run(async () => {
-      await onRemove(contact.jid);
-
-      if (jid === contact.jid) {
-        resetForm();
-      }
-    });
-  }
-
   return (
     <section className="w-full max-w-xl rounded-xl border border-gray-300 p-5">
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex justify-between">
         <h2 className="text-lg font-semibold">Contacts ({contacts.length})</h2>
-
-        <button type="button" disabled={disabled || busy} onClick={() => void run(onRefresh)} className="cursor-pointer text-blue-600 disabled:opacity-40">
+        <button type="button" className="cursor-pointer text-blue-600" disabled={locked} onClick={() => void run(onRefresh)}>
           Refresh
         </button>
       </div>
-
-      <form onSubmit={handleSubmit} className="mb-5 flex flex-col gap-3">
-        <input required value={jid} disabled={disabled || busy || editing} onChange={(event) => setJid(event.target.value)} placeholder="charlie@localhost" className="rounded border p-2 disabled:opacity-50" />
-
-        <input value={name} disabled={disabled || busy} onChange={(event) => setName(event.target.value)} placeholder="Display name" className="rounded border p-2" />
-
-        <input value={groups} disabled={disabled || busy} onChange={(event) => setGroups(event.target.value)} placeholder="Groups, e.g. Friends, Work" className="rounded border p-2" />
-
-        <div className="flex gap-2">
-          <button type="submit" disabled={disabled || busy} className="cursor-pointer rounded bg-blue-600 px-4 py-2 text-white disabled:opacity-40">
-            {editing ? "Save changes" : "Add contact"}
-          </button>
-
-          {editing && (
-            <button type="button" disabled={busy} onClick={resetForm} className="cursor-pointer rounded border px-4 py-2">
-              Cancel
+      <form key={editing?.jid ?? ""} onSubmit={submit}>
+        <fieldset disabled={locked} className="mb-4 grid gap-2 disabled:opacity-50">
+          <input className="rounded border p-2" required name="jid" aria-label="Contact JID" readOnly={!!editing} defaultValue={editing?.jid ?? ""} placeholder="charlie@localhost" />
+          <input className="rounded border p-2" name="name" aria-label="Display name" defaultValue={editing?.name ?? ""} placeholder="Display name" />
+          <input className="rounded border p-2" name="groups" aria-label="Groups" defaultValue={editing?.groups.join(", ") ?? ""} placeholder="Groups, e.g. Friends, Work" />
+          <div className="flex gap-3">
+            <button className="cursor-pointer rounded bg-blue-600 px-4 py-2 text-white" type="submit">
+              {editing ? "Save changes" : "Add contact"}
             </button>
-          )}
-        </div>
+            {editing && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(null);
+                  setError("");
+                }}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        </fieldset>
       </form>
-
-      {error && <p className="mb-3 text-sm text-red-500">{error}</p>}
-
-      {contacts.length === 0 && <p className="text-sm text-gray-500">Your contact list is empty.</p>}
-
-      <div className="divide-y divide-gray-200">
-        {contacts.map((contact) => (
-          <div key={contact.jid} className="flex items-center justify-between gap-3 py-3">
-            <div className="min-w-0">
-              <div className="font-medium">
-                {contact.name || contact.jid}
-
-                {blockedJids.has(contact.jid) && <span className="ml-2 text-xs text-red-500">Blocked</span>}
-              </div>
-
-              <p className="break-all text-sm text-gray-500">{contact.jid}</p>
-
-              <p className="text-xs text-gray-500">Subscription: {contact.subscription}</p>
-
-              {contact.pendingSubscription && <p className="text-xs text-amber-600">Subscription pending</p>}
-
-              <div className="mt-1 flex flex-wrap gap-1">
-                {contact.groups.map((group) => (
-                  <span key={group} className="rounded-full bg-blue-100 px-2 py-1 text-xs text-blue-700">
-                    {group}
+      {error && (
+        <p role="alert" className="text-sm text-red-600">
+          {error}
+        </p>
+      )}
+      {!contacts.length && <p>Your contact list is empty.</p>}
+      {contacts.map((c) => {
+        const selected = c.jid === selectedJid;
+        const blocked = blockedJids.has(c.jid) || blockedJids.has(c.jid.split("@")[1]);
+        return (
+          <div key={c.jid} className={`flex items-center gap-3 rounded-lg px-3 ${selected ? "bg-blue-100 text-blue-950" : "hover:bg-gray-100 hover:text-gray-950"}`}>
+            <button type="button" disabled={disabled} aria-pressed={selected} className="min-w-0 flex-1 cursor-pointer py-3 text-left" onClick={() => onSelect(c.jid)}>
+              <span className="block break-all font-medium">
+                {c.name || c.jid}
+                {blocked && <span className="ml-2 text-xs text-red-600">Blocked</span>}
+              </span>
+              {c.name && <span className="block break-all text-sm opacity-75">{c.jid}</span>}
+              <span className="block text-xs opacity-75">
+                Subscription: {c.subscription}
+                {c.pendingSubscription ? " (pending)" : ""}
+              </span>
+              <span className="mt-1 flex flex-wrap gap-1">
+                {c.groups.map((g) => (
+                  <span className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-800" key={g}>
+                    {g}
                   </span>
                 ))}
-              </div>
-            </div>
-
-            <div className="flex gap-3">
-              <button type="button" disabled={disabled || busy} onClick={() => editContact(contact)} className="cursor-pointer text-sm text-blue-600 disabled:opacity-40">
-                Edit
-              </button>
-
-              <button type="button" disabled={disabled || busy} onClick={() => handleRemove(contact)} className="cursor-pointer text-sm text-red-600 disabled:opacity-40">
-                Remove
-              </button>
-            </div>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="cursor-pointer text-sm text-blue-600"
+              disabled={locked}
+              onClick={() => {
+                setEditing(c);
+                setError("");
+              }}
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              className="cursor-pointer text-sm text-red-600"
+              disabled={locked}
+              onClick={() => {
+                if (window.confirm(`Remove ${c.jid}? This can also cancel presence subscriptions.`))
+                  void run(async () => {
+                    await onRemove(c.jid);
+                    if (editing?.jid === c.jid) setEditing(null);
+                  });
+              }}
+            >
+              Remove
+            </button>
           </div>
-        ))}
-      </div>
+        );
+      })}
     </section>
   );
 }
