@@ -92,6 +92,16 @@ export default function Home() {
 
   const [pingError, setPingError] = useState<string | null>(null);
 
+  const [blockedJids, setBlockedJids] = useState<ReadonlySet<string>>(() => new Set());
+
+  const [blocklistLoaded, setBlocklistLoaded] = useState(false);
+
+  const [blockingLoading, setBlockingLoading] = useState(false);
+
+  const [blockingError, setBlockingError] = useState<string | null>(null);
+
+  const isRecipientBlocked = recipient ? blockedJids.has(recipient) || blockedJids.has(recipient.split("@")[1]) : false;
+
   const displayedMessages = useMemo(() => {
     const corrected = applyCorrectionsToMessages(messages, corrections);
 
@@ -124,6 +134,14 @@ export default function Home() {
     setHistoryCursor(null);
     setHasMoreHistory(true);
     setLoadingHistory(false);
+
+    setBlockedJids(new Set());
+
+    setBlocklistLoaded(false);
+
+    setBlockingError(null);
+
+    setBlockingLoading(false);
 
     const client = new XMPPClient({
       url: "wss://localhost:5443/websocket",
@@ -174,6 +192,20 @@ export default function Home() {
 
         setClientState("active");
       }
+
+      if (status === "reconnecting") {
+        setBlocklistLoaded(false);
+      }
+
+      if (status === "disconnected" || status === "error") {
+        setBlockedJids(new Set());
+
+        setBlocklistLoaded(false);
+
+        setBlockingError(null);
+
+        setBlockingLoading(false);
+      }
     };
 
     client.onOnline = (jid) => {
@@ -196,6 +228,8 @@ export default function Home() {
       void discoverServices(client);
 
       void loadHistory(client, recipient);
+
+      void loadBlocklist(client);
     };
 
     client.onMessage = (message) => {
@@ -400,6 +434,8 @@ export default function Home() {
       setClientState(client.clientState);
 
       syncClientVisibility(client);
+
+      void loadBlocklist(client);
     };
 
     client.onRecovery = ({ reason, messages }) => {
@@ -479,6 +515,24 @@ export default function Home() {
       setPingFailures(failures);
 
       setPingError(`Ping timeout (${failures})`);
+    };
+
+    client.onBlocklistChange = (jids) => {
+      if (clientRef.current !== client) return;
+
+      setBlockedJids(new Set(jids));
+
+      console.table(
+        Array.from(jids).map((jid) => ({
+          jid,
+        })),
+      );
+    };
+
+    client.onBlockingPush = (push) => {
+      if (clientRef.current !== client) return;
+
+      console.log("Blocklist synchronized:", push);
     };
 
     client.openConnection();
@@ -1173,6 +1227,104 @@ export default function Home() {
     } finally {
       if (clientRef.current === client) {
         setPinging(false);
+      }
+    }
+  }
+
+  async function loadBlocklist(client: XMPPClient) {
+    setBlocklistLoaded(false);
+    setBlockingError(null);
+
+    try {
+      await client.loadBlocklist();
+
+      if (clientRef.current !== client || !client.isOnline) {
+        return;
+      }
+
+      setBlocklistLoaded(true);
+    } catch (error) {
+      if (clientRef.current !== client || !client.isOnline) {
+        return;
+      }
+
+      setBlockingError(error instanceof Error ? error.message : "Unable to load blocklist");
+    }
+  }
+
+  async function handleBlock(jid: string) {
+    const client = clientRef.current;
+
+    if (!client?.isOnline || blockingLoading) {
+      return;
+    }
+
+    const confirmed = window.confirm(`Block ${jid}? You will no longer be able to exchange messages.`);
+
+    if (!confirmed) return;
+
+    setBlockingLoading(true);
+    setBlockingError(null);
+
+    try {
+      await client.block(jid);
+    } catch (error) {
+      if (clientRef.current !== client) return;
+
+      setBlockingError(error instanceof Error ? error.message : "Unable to block user");
+    } finally {
+      if (clientRef.current === client) {
+        setBlockingLoading(false);
+      }
+    }
+  }
+
+  async function handleUnblock(jid: string) {
+    const client = clientRef.current;
+
+    if (!client?.isOnline || blockingLoading) {
+      return;
+    }
+
+    setBlockingLoading(true);
+    setBlockingError(null);
+
+    try {
+      await client.unblock(jid);
+    } catch (error) {
+      if (clientRef.current !== client) return;
+
+      setBlockingError(error instanceof Error ? error.message : "Unable to unblock user");
+    } finally {
+      if (clientRef.current === client) {
+        setBlockingLoading(false);
+      }
+    }
+  }
+
+  async function handleUnblockAll() {
+    const client = clientRef.current;
+
+    if (!client?.isOnline || blockingLoading) {
+      return;
+    }
+
+    const confirmed = window.confirm("Unblock everyone on your blocklist?");
+
+    if (!confirmed) return;
+
+    setBlockingLoading(true);
+    setBlockingError(null);
+
+    try {
+      await client.unblockAll();
+    } catch (error) {
+      if (clientRef.current !== client) return;
+
+      setBlockingError(error instanceof Error ? error.message : "Unable to unblock users");
+    } finally {
+      if (clientRef.current === client) {
+        setBlockingLoading(false);
       }
     }
   }
