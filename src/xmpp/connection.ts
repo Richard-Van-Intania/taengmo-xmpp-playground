@@ -1456,6 +1456,8 @@ export class XMPPClient {
       throw new Error("Recovery account mismatch");
     }
 
+    this.assertNotBlocked(existing.to);
+
     const xml = buildRetryXml(existing);
 
     const message = this.recoveryQueue.markRetrying(id);
