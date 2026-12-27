@@ -151,6 +151,9 @@ export default function Home() {
       username,
       password,
 
+      sendReceipts: true,
+      sendDisplayedMarkers: true,
+
       autoReconnect: true,
       reconnectInitialDelay: 1000,
       reconnectMaxDelay: 30000,
