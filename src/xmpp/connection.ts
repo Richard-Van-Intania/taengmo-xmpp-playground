@@ -678,7 +678,7 @@ export class XMPPClient {
 
         // XEP-0184 — Automatically acknowledge delivery
 
-        if (this.options.sendReceipts === true && !receipt && message.type === "chat" && message.body !== null && message.id && message.from && requestsReceipt(root)) {
+        if (this.options.sendReceipts === true && !receipt && message.type === "chat" && message.body !== null && message.id && message.from && requestsReceipt(root) && !this.isBlocked(message.from)) {
           sendReceipt(socket, message.from, message.id);
         }
 
@@ -1025,6 +1025,8 @@ export class XMPPClient {
   public sendChatState(to: string, state: ChatState): void {
     if (!this.socket || !this.isOnline) return;
 
+    if (this.isBlocked(to)) return;
+
     const bareJid = to.split("/")[0];
 
     console.log("Chat state debug:", {
@@ -1063,6 +1065,8 @@ export class XMPPClient {
     if (!this.socket || !this.isOnline || this.options.sendDisplayedMarkers !== true) {
       return false;
     }
+
+    if (this.isBlocked(to)) return false;
 
     sendDisplayedMarker(this.socket, to, messageId);
 
