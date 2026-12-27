@@ -7,7 +7,8 @@ import FileUpload from "@/components/FileUpload";
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import MessageRecoveryPanel from "@/components/MessageRecoveryPanel";
-import type { ClientState, MessageRetraction, PingResult, RetractionState, UploadService } from "@/xmpp";
+import RosterPanel from "@/components/RosterPanel";
+import type { ClientState, MessageRetraction, PingResult, RetractionState, RosterItem, SaveRosterItemOptions, UploadService } from "@/xmpp";
 import {
   applyCorrection,
   applyCorrectionsToMessages,
@@ -100,6 +101,8 @@ export default function Home() {
   const [blockingLoading, setBlockingLoading] = useState(false);
 
   const [blockingError, setBlockingError] = useState<string | null>(null);
+
+  const [roster, setRoster] = useState<RosterItem[]>([]);
 
   const isRecipientBlocked = recipient ? blockedJids.has(recipient) || blockedJids.has(recipient.split("@")[1]) : false;
 
@@ -209,6 +212,10 @@ export default function Home() {
         setBlockingError(null);
 
         setBlockingLoading(false);
+      }
+
+      if (status === "disconnected" || status === "error") {
+        setRoster([]);
       }
     };
 
@@ -537,6 +544,28 @@ export default function Home() {
       if (clientRef.current !== client) return;
 
       console.log("Blocklist synchronized:", push);
+    };
+
+    client.onRosterChange = (contacts) => {
+      if (clientRef.current !== client) return;
+
+      setRoster(contacts);
+
+      console.table(
+        contacts.map((contact) => ({
+          jid: contact.jid,
+          name: contact.name,
+          subscription: contact.subscription,
+          groups: contact.groups.join(", "),
+          pending: contact.pendingSubscription,
+        })),
+      );
+    };
+
+    client.onRosterPush = (push) => {
+      if (clientRef.current !== client) return;
+
+      console.log("Roster synchronized:", push);
     };
 
     client.openConnection();
@@ -1334,6 +1363,36 @@ export default function Home() {
     }
   }
 
+  async function handleSaveContact(options: SaveRosterItemOptions) {
+    const client = clientRef.current;
+
+    if (!client?.isOnline) {
+      throw new Error("XMPP is offline");
+    }
+
+    await client.saveContact(options);
+  }
+
+  async function handleRemoveContact(jid: string) {
+    const client = clientRef.current;
+
+    if (!client?.isOnline) {
+      throw new Error("XMPP is offline");
+    }
+
+    await client.removeContact(jid);
+  }
+
+  async function handleRefreshRoster() {
+    const client = clientRef.current;
+
+    if (!client?.isOnline) {
+      throw new Error("XMPP is offline");
+    }
+
+    await client.loadRoster();
+  }
+
   const messagingDisabled = status !== "online" || !blocklistLoaded || isRecipientBlocked || blockingLoading;
 
   return (
@@ -1391,6 +1450,8 @@ export default function Home() {
           {pingError && <p className="mt-3 text-sm text-red-600">{pingError}</p>}
         </div>
       )}
+
+      <RosterPanel key={`roster-${jid ?? "offline"}`} contacts={roster} blockedJids={blockedJids} disabled={status !== "online"} onSave={handleSaveContact} onRemove={handleRemoveContact} onRefresh={handleRefreshRoster} />
 
       {status === "online" && (
         <BlocklistPanel
