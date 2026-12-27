@@ -1086,6 +1086,15 @@ export class XMPPClient {
   }
 
   public markDisplayed(to: string, messageId: string): boolean {
+    console.log("Displayed marker debug:", {
+      to,
+      messageId,
+      online: this.isOnline,
+      enabled: this.options.sendDisplayedMarkers,
+      blocked: this.isBlocked(to),
+      blocklistLoaded: this.blocklistLoaded,
+    });
+
     if (!this.socket || !this.isOnline || this.options.sendDisplayedMarkers !== true) {
       return false;
     }
