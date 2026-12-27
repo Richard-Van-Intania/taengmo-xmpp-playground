@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import BlocklistPanel from "@/components/BlocklistPanel";
 import ConnectDialog, { type ConnectCredentials } from "@/components/ConnectDialog";
 import FileUpload from "@/components/FileUpload";
 import MessageInput from "@/components/MessageInput";
@@ -1329,6 +1330,8 @@ export default function Home() {
     }
   }
 
+  const messagingDisabled = status !== "online" || !blocklistLoaded || isRecipientBlocked || blockingLoading;
+
   return (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
@@ -1385,6 +1388,24 @@ export default function Home() {
         </div>
       )}
 
+      {status === "online" && (
+        <BlocklistPanel
+          blockedJids={blockedJids}
+          loading={blockingLoading}
+          loaded={blocklistLoaded}
+          error={blockingError}
+          onUnblock={handleUnblock}
+          onUnblockAll={handleUnblockAll}
+          onRefresh={() => {
+            const client = clientRef.current;
+
+            if (client?.isOnline) {
+              void loadBlocklist(client);
+            }
+          }}
+        />
+      )}
+
       <p>JID: {jid ?? "-"}</p>
 
       <p>Recipient: {recipient || "-"}</p>
@@ -1409,11 +1430,32 @@ export default function Home() {
 
       <MessageRecoveryPanel
         messages={recoverableMessages}
-        disabled={status !== "online" || loadingHistory || !clientRef.current?.streamManagement?.enabled}
+        disabled={messagingDisabled || loadingHistory || !clientRef.current?.streamManagement?.enabled}
         error={recoveryError}
         onRetry={handleRetryMessage}
         onDismiss={handleDismissMessage}
       />
+
+      {status === "online" && recipient && (
+        <div className="flex w-full max-w-2xl items-center justify-between">
+          <span className="font-medium">{recipient}</span>
+
+          {blockedJids.has(recipient) ? (
+            <button type="button" disabled={blockingLoading || !blocklistLoaded} onClick={() => void handleUnblock(recipient)} className="cursor-pointer rounded-lg bg-green-600 px-4 py-2 text-sm text-white disabled:opacity-50">
+              Unblock
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={blockingLoading || !blocklistLoaded || isRecipientBlocked}
+              onClick={() => void handleBlock(recipient)}
+              className="cursor-pointer rounded-lg bg-red-600 px-4 py-2 text-sm text-white disabled:opacity-50"
+            >
+              Block
+            </button>
+          )}
+        </div>
+      )}
 
       {status === "online" && (
         <>
@@ -1464,9 +1506,11 @@ export default function Home() {
         </div>
       )}
 
-      <FileUpload key={`upload-${jid ?? "offline"}`} service={uploadService} onUpload={handleUploadFile} disabled={status !== "online" || editingId !== null || replyTo !== null} />
+      <FileUpload key={`upload-${jid ?? "offline"}`} service={uploadService} onUpload={handleUploadFile} disabled={messagingDisabled || editingId !== null || replyTo !== null} />
 
-      <MessageInput key={`message-${jid ?? "offline"}`} onSend={handleSendMessage} onChatState={handleChatState} disabled={status !== "online" || editingId !== null} />
+      {isRecipientBlocked && <div className="w-full max-w-2xl rounded-xl border border-red-200 bg-red-50 p-4 text-center text-sm text-red-700">You've blocked communication with {recipient}. Unblock them to continue messaging.</div>}
+
+      <MessageInput key={`message-${jid ?? "offline"}`} onSend={handleSendMessage} onChatState={handleChatState} disabled={messagingDisabled || editingId !== null} />
 
       <button
         type="button"
