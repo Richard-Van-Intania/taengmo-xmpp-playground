@@ -1,4 +1,5 @@
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
+import { acknowledgeBlockingPush, applyBlockingPush, type BlockingPush, blockUsers, getBlocklist, parseBlockingPush, unblockAllUsers, unblockUsers } from "./blocking";
 import { type CarbonMessage, enableCarbons, isCarbonMessage, parseCarbonMessage } from "./carbons";
 import { type ChatState, type ChatStateNotification, parseChatState, sendChatState } from "./chat-state";
 import { type ClientState, sendClientState, supportsClientState } from "./client-state";
@@ -101,6 +102,12 @@ export class XMPPClient {
 
   private pingGeneration = 0;
 
+  private _blockedJids = new Set<string>();
+
+  private _blocklistLoaded = false;
+
+  private blocklistVersion = 0;
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -134,6 +141,10 @@ export class XMPPClient {
   public onPong?: (result: PingResult) => void;
 
   public onPingTimeout?: (failures: number) => void;
+
+  public onBlocklistChange?: (blockedJids: ReadonlySet<string>) => void;
+
+  public onBlockingPush?: (push: BlockingPush) => void;
 
   onCarbon?: (carbon: CarbonMessage) => void;
 
@@ -171,6 +182,14 @@ export class XMPPClient {
 
   public get isPinging(): boolean {
     return this.pingInFlight !== null;
+  }
+
+  public get blockedJids(): ReadonlySet<string> {
+    return new Set(this._blockedJids);
+  }
+
+  public get blocklistLoaded(): boolean {
+    return this._blocklistLoaded;
   }
 
   public getRecoverableMessages(recipient: string): RecoverableMessage[] {
@@ -1704,5 +1723,111 @@ export class XMPPClient {
         this.scheduleNextPing(nextDelay);
       }
     }
+  }
+
+  public isBlocked(jid: string): boolean {
+    const bareJid = jid.split("/")[0];
+
+    const domain = bareJid.includes("@") ? bareJid.split("@")[1] : bareJid;
+
+    return this._blockedJids.has(jid) || this._blockedJids.has(bareJid) || this._blockedJids.has(domain);
+  }
+
+  private updateBlocklist(blockedJids: ReadonlySet<string>): void {
+    this._blockedJids = new Set(blockedJids);
+
+    this.blocklistVersion += 1;
+
+    this.onBlocklistChange?.(new Set(this._blockedJids));
+  }
+
+  public async loadBlocklist(): Promise<ReadonlySet<string>> {
+    const iq = this.iq;
+    const jid = this._jid;
+
+    if (!iq || !jid || !this.isOnline) {
+      throw new Error("Client is offline");
+    }
+
+    const myBareJid = jid.split("/")[0];
+
+    const version = this.blocklistVersion;
+
+    const result = await getBlocklist(iq, myBareJid);
+
+    if (this.iq !== iq) {
+      throw new Error("Connection changed");
+    }
+
+    // A newer push arrived while loading.
+    // Fetch an authoritative snapshot again.
+    if (version !== this.blocklistVersion) {
+      return this.loadBlocklist();
+    }
+
+    this._blocklistLoaded = true;
+
+    this.updateBlocklist(result);
+
+    console.log("Blocklist loaded:", {
+      count: result.size,
+    });
+
+    return this.blockedJids;
+  }
+
+  public async block(target: string | string[]): Promise<void> {
+    const iq = this.iq;
+    const jid = this._jid;
+
+    if (!iq || !jid || !this.isOnline) {
+      throw new Error("Client is offline");
+    }
+
+    const jids = Array.isArray(target) ? target : [target];
+
+    await blockUsers(iq, jid.split("/")[0], jids);
+
+    if (this.iq !== iq) return;
+
+    await this.loadBlocklist();
+
+    console.log("Block command successful");
+  }
+
+  public async unblock(target: string | string[]): Promise<void> {
+    const iq = this.iq;
+    const jid = this._jid;
+
+    if (!iq || !jid || !this.isOnline) {
+      throw new Error("Client is offline");
+    }
+
+    const jids = Array.isArray(target) ? target : [target];
+
+    await unblockUsers(iq, jid.split("/")[0], jids);
+
+    if (this.iq !== iq) return;
+
+    await this.loadBlocklist();
+
+    console.log("Unblock command successful");
+  }
+
+  public async unblockAll(): Promise<void> {
+    const iq = this.iq;
+    const jid = this._jid;
+
+    if (!iq || !jid || !this.isOnline) {
+      throw new Error("Client is offline");
+    }
+
+    await unblockAllUsers(iq, jid.split("/")[0]);
+
+    if (this.iq !== iq) return;
+
+    await this.loadBlocklist();
+
+    console.log("All users unblocked");
   }
 }
