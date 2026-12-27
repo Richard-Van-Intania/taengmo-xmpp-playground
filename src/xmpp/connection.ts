@@ -16,6 +16,7 @@ import { type ReactionUpdate, sendReactions } from "./reactions";
 import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
 import { buildRetryXml, MessageRecoveryQueue, type ReconciliationResult, type RecoverableMessage, type RecoveryEvent, type RecoveryReason } from "./recovery";
 import { type MessageRetraction, type SendRetractionOptions, sendRetraction } from "./retraction";
+import { acknowledgeRosterPush, parseRosterPush, type RosterItem, type RosterPush, removeRosterItem, requestRoster, type SaveRosterItemOptions, saveRosterItem } from "./roster";
 import { createManagedSocket, type PendingStanza, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
@@ -108,6 +109,14 @@ export class XMPPClient {
 
   private blocklistVersion = 0;
 
+  // RFC 6121 — Roster Management
+
+  private _roster = new Map<string, RosterItem>();
+
+  private _rosterLoaded = false;
+
+  private rosterRequestId = 0;
+
   public onStatusChange?: (status: ConnectionStatus) => void;
 
   public onMessage?: (message: ChatMessage) => void;
@@ -145,6 +154,10 @@ export class XMPPClient {
   public onBlocklistChange?: (blockedJids: ReadonlySet<string>) => void;
 
   public onBlockingPush?: (push: BlockingPush) => void;
+
+  public onRosterChange?: (contacts: RosterItem[]) => void;
+
+  public onRosterPush?: (push: RosterPush) => void;
 
   onCarbon?: (carbon: CarbonMessage) => void;
 
@@ -451,8 +464,30 @@ export class XMPPClient {
   }
 
   private async processStanza(data: string, root: Element, socket: WebSocket, iq: IQManager): Promise<void> {
-    if (iq.handleResponse(root)) {
-      return;
+    if (iq.handleResponse(root)) return;
+
+    // RFC 6121 — Roster push
+
+    if (root.localName === "iq" && this._jid) {
+      const push = parseRosterPush(root, this._jid);
+
+      if (push) {
+        if (push.action === "remove") {
+          this._roster.delete(push.jid);
+        } else {
+          this._roster.set(push.item.jid, push.item);
+        }
+
+        acknowledgeRosterPush(socket, root);
+
+        console.log("Roster push:", push);
+
+        this.onRosterChange?.(this.roster);
+
+        this.onRosterPush?.(push);
+
+        return;
+      }
     }
 
     // XEP-0016 — Privacy list push
@@ -857,6 +892,22 @@ export class XMPPClient {
       this._carbonsEnabled = false;
 
       console.warn("Failed to enable Message Carbons:", error);
+    }
+
+    if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    sendPresence(socket);
+
+    // RFC 6121 — Retrieve roster before initial presence
+
+    this._rosterLoaded = false;
+
+    try {
+      await this.loadRoster();
+    } catch (error) {
+      console.warn("Failed to load roster:", error);
     }
 
     if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) {
@@ -1916,5 +1967,82 @@ export class XMPPClient {
     if (this.isBlocked(jid)) {
       throw new Error(`Communication with ${jid} is blocked`);
     }
+  }
+
+  public get roster(): RosterItem[] {
+    return Array.from(this._roster.values()).sort((a, b) => (a.name || a.jid).localeCompare(b.name || b.jid));
+  }
+
+  public get rosterLoaded(): boolean {
+    return this._rosterLoaded;
+  }
+
+  public getContact(jid: string): RosterItem | undefined {
+    return this._roster.get(jid.split("/")[0]);
+  }
+
+  public hasContact(jid: string): boolean {
+    return this._roster.has(jid.split("/")[0]);
+  }
+
+  public async loadRoster(): Promise<RosterItem[]> {
+    const iq = this.iq;
+    const jid = this._jid;
+
+    if (!iq || !jid) {
+      throw new Error("XMPP session is unavailable");
+    }
+
+    const requestId = ++this.rosterRequestId;
+
+    const contacts = await requestRoster(iq, jid);
+
+    if (this.iq !== iq || this._jid !== jid || requestId !== this.rosterRequestId) {
+      return this.roster;
+    }
+
+    this._roster = new Map(contacts.map((contact) => [contact.jid, contact]));
+
+    this._rosterLoaded = true;
+
+    this.onRosterChange?.(this.roster);
+
+    console.log("Roster loaded:", {
+      count: this._roster.size,
+    });
+
+    return this.roster;
+  }
+
+  public async saveContact(options: SaveRosterItemOptions): Promise<void> {
+    const iq = this.iq;
+    const jid = this._jid;
+
+    if (!iq || !jid || !this.isOnline) {
+      throw new Error("XMPP is offline");
+    }
+
+    await saveRosterItem(iq, jid, options);
+
+    console.log("Contact saved:", options.jid);
+  }
+
+  public async removeContact(contactJid: string): Promise<void> {
+    const iq = this.iq;
+    const jid = this._jid;
+
+    if (!iq || !jid || !this.isOnline) {
+      throw new Error("XMPP is offline");
+    }
+
+    const bareJid = contactJid.split("/")[0];
+
+    if (!this._roster.has(bareJid)) {
+      throw new Error("Contact does not exist");
+    }
+
+    await removeRosterItem(iq, jid, bareJid);
+
+    console.log("Contact removed:", bareJid);
   }
 }
