@@ -641,6 +641,7 @@ export default function Home() {
       id = client.sendMessage({
         to: recipient,
         body,
+        reply,
       });
     } catch (error) {
       console.error("Message could not be sent:", error);
@@ -723,12 +724,12 @@ export default function Home() {
       console.table(
         result.messages.map((message) => ({
           id: message.id,
+          originId: message.originId,
           from: message.from,
           body: message.body,
-          retractId: message.retractId,
-          tombstone: Boolean(message.tombstone),
-          replaceId: message.replaceId,
-          timestamp: message.timestamp,
+          reply: message.reply,
+          replyId: message.reply?.id,
+          archiveId: message.archiveId,
         })),
       );
 

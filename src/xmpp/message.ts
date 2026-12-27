@@ -127,6 +127,8 @@ export function sendMessage(socket: WebSocket, options: SendMessageOptions): str
 
   const xml = new XMLSerializer().serializeToString(message);
 
+  console.log("Outgoing message XML:", xml);
+
   socket.send(xml);
 
   return id;
