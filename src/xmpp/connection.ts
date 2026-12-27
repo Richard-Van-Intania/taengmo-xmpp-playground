@@ -1095,6 +1095,14 @@ export class XMPPClient {
     this._blocklistLoaded = false;
 
     this.blocklistVersion += 1;
+
+    this.rosterRequestId++;
+
+    this._roster.clear();
+
+    this._rosterLoaded = false;
+
+    this.onRosterChange?.([]);
   }
 
   public sendChatState(to: string, state: ChatState): void {
@@ -1389,6 +1397,12 @@ export class XMPPClient {
     });
 
     this.setStatus("online");
+
+    if (!this._rosterLoaded) {
+      void this.loadRoster().catch((error) => {
+        console.warn("Roster recovery failed:", error);
+      });
+    }
 
     this.startAutoPing();
 
