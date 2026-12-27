@@ -455,6 +455,30 @@ export class XMPPClient {
       return;
     }
 
+    // XEP-0016 — Privacy list push
+    if (root.localName === "iq" && root.namespaceURI === NS.CLIENT && root.getAttribute("type") === "set" && root.getAttribute("id")) {
+      const query = root.firstElementChild;
+
+      if (query?.localName === "query" && query.namespaceURI === NS.PRIVACY && root.children.length === 1 && query.children.length === 1) {
+        const from = root.getAttribute("from");
+        const myBareJid = this._jid?.split("/")[0];
+
+        if (!myBareJid || (from !== null && from !== myBareJid && from !== this.options.domain)) {
+          return;
+        }
+
+        const list = query.firstElementChild;
+
+        if (list?.localName === "list" && list.namespaceURI === NS.PRIVACY && list.hasAttribute("name")) {
+          acknowledgeBlockingPush(socket, root);
+
+          console.log("Privacy list updated:", list.getAttribute("name"));
+
+          return;
+        }
+      }
+    }
+
     // XEP-0191 — Blocking push
     const blockingPush = parseBlockingPush(root);
 

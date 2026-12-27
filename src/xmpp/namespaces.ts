@@ -48,4 +48,7 @@ export const NS = {
 
   // XMPP Ping (XEP-0199)
   STANZAS: "urn:ietf:params:xml:ns:xmpp-stanzas",
+
+  // XEP-0016 — Privacy list push
+  PRIVACY: "jabber:iq:privacy",
 } as const;
