@@ -451,6 +451,36 @@ export class XMPPClient {
       return;
     }
 
+    // XEP-0191 — Blocking push
+    const blockingPush = parseBlockingPush(root);
+
+    if (blockingPush) {
+      const from = root.getAttribute("from");
+
+      const myBareJid = this._jid?.split("/")[0];
+
+      if (!myBareJid) return;
+
+      // Only accept pushes from our server or account.
+      if (from !== null && from !== myBareJid && from !== this.options.domain) {
+        console.warn("Rejected unauthorized blocking push");
+
+        return;
+      }
+
+      const next = applyBlockingPush(this._blockedJids, blockingPush);
+
+      this.updateBlocklist(next);
+
+      acknowledgeBlockingPush(socket, root);
+
+      console.log("Blocking push:", blockingPush);
+
+      this.onBlockingPush?.(blockingPush);
+
+      return;
+    }
+
     // XEP-0199 — Incoming ping request
     if (isPingRequest(root)) {
       const from = root.getAttribute("from");
@@ -845,8 +875,10 @@ export class XMPPClient {
 
   public sendMessage(options: SendMessageOptions): string {
     if (!this.socket || !this.isOnline) {
-      throw new Error("XMPP client is offline");
+      throw new Error("Client is offline");
     }
+
+    this.assertNotBlocked(options.to);
 
     const id = sendMessage(this.socket, options);
 
@@ -1829,5 +1861,11 @@ export class XMPPClient {
     await this.loadBlocklist();
 
     console.log("All users unblocked");
+  }
+
+  private assertNotBlocked(jid: string): void {
+    if (this.isBlocked(jid)) {
+      throw new Error(`Communication with ${jid} is blocked`);
+    }
   }
 }
