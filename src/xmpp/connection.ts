@@ -407,6 +407,10 @@ export class XMPPClient {
 
       this._csiSupported = false;
       this._clientState = "active";
+
+      this._blocklistLoaded = false;
+
+      this.blocklistVersion += 1;
     };
   }
 
@@ -1010,6 +1014,12 @@ export class XMPPClient {
 
     this._csiSupported = false;
     this._clientState = "active";
+
+    this._blockedJids.clear();
+
+    this._blocklistLoaded = false;
+
+    this.blocklistVersion += 1;
   }
 
   public sendChatState(to: string, state: ChatState): void {
