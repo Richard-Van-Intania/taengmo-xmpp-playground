@@ -90,7 +90,7 @@ export default function PersonalPresence({ clientRef, online }: Props) {
           {!online ? "Reconnecting…" : idle ? "Away (automatic)" : labels[manual.show ?? "online"]}
         </span>
       </div>
-      <p className="my-2 break-words text-sm">
+      <p className="my-2 wrap-break-word text-sm">
         {manual.status || "No status message"} · Priority {manual.priority ?? 0}
       </p>
       <fieldset disabled={!online} className="grid gap-3 disabled:opacity-50 sm:grid-cols-2">
