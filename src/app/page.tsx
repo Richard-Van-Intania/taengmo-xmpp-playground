@@ -1,3 +1,4 @@
+/** biome-ignore-all lint/correctness/useExhaustiveDependencies: <> */
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -65,9 +66,66 @@ function updateInbox(previous: Inbox, event: UnreadEvent): Inbox {
   return new Map(previous).set(peer, { pending, seen });
 }
 
+// Step 23I. A null ID means the archive was empty. Undefined means first use.
+type Checkpoint = { id: string | null; time: number };
+type ArchiveRow = Awaited<ReturnType<XMPPClient["getHistory"]>>["messages"][number];
+function archiveEvents(rows: ArchiveRow[], account: string, peer: string): UnreadEvent[] {
+  const events: UnreadEvent[] = [];
+  for (const m of rows) {
+    if (!m.from || !m.to || getBareJid(m.from) !== peer || getBareJid(m.to) !== account || m.type !== "chat") continue;
+    if (m.retractId) {
+      events.push({ kind: "remove", peer, id: m.retractId });
+      continue;
+    }
+    if (m.tombstone || !m.body || m.reaction || m.replaceId) continue;
+    const ids = [...new Set([m.id, m.originId].filter((id): id is string => !!id))];
+    if (!ids.length) ids.push(`mam:${m.archiveId}`);
+    events.push({ kind: "arrival", peer, ids });
+  }
+  return events;
+}
+
+async function scanGap(client: XMPPClient, peer: string, prior: Checkpoint | undefined, active: () => boolean) {
+  const batches: ArchiveRow[][] = [];
+  let before = "";
+  let head: Checkpoint | undefined;
+  const cursors = new Set<string>();
+  while (active()) {
+    const page = await client.getHistory({ withJid: peer, max: prior ? 50 : 1, before });
+    if (!active()) return;
+    const rows = page.messages;
+    if (!rows.length && page.last) throw new Error("Unparsed MAM page");
+    const latest = rows.at(-1);
+    if (!head) head = latest ? { id: latest.archiveId, time: latest.timestamp.getTime() } : { id: null, time: 0 };
+    if (!prior) return { head, rows: [] };
+    const index = rows.findIndex((m) => m.archiveId === prior.id);
+    if (index >= 0) {
+      batches.push(rows.slice(index + 1));
+      break;
+    }
+    // A retraction can delete the row used as the previous cursor.
+    // Use the server timestamp only if that exact row is missing.
+    if (prior.id !== null && rows.some((m) => m.timestamp.getTime() < prior.time)) {
+      batches.push(rows.filter((m) => m.timestamp.getTime() > prior.time));
+      break;
+    }
+    batches.push(rows);
+    if (page.complete || !rows.length) break;
+    if (!page.first || cursors.has(page.first)) throw new Error("MAM cursor did not advance");
+    cursors.add(page.first);
+    before = page.first;
+  }
+  if (!active() || !head) return;
+  return { head, rows: batches.reverse().flat() };
+}
+
 // Step 23H. IndexedDB structured cloning preserves Maps, Sets and identifier aliases.
 // One read/modify/write transaction per event avoids stale snapshots from another tab.
 function openUnreadStore(account: string, publish: (inbox: Inbox, temporary: boolean) => void) {
+  let readyNow!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    readyNow = resolve;
+  });
   let db: IDBDatabase | undefined;
   let channel: BroadcastChannel | undefined;
   let closed = false;
@@ -84,6 +142,7 @@ function openUnreadStore(account: string, publish: (inbox: Inbox, temporary: boo
   function fallback(error: unknown) {
     if (temporary) return;
     temporary = true;
+    readyNow();
     console.warn("Unread storage unavailable", error);
     for (const event of transactions.values()) if (event) local = updateInbox(local, event);
     transactions.clear();
@@ -148,6 +207,7 @@ function openUnreadStore(account: string, publish: (inbox: Inbox, temporary: boo
     request.onblocked = () => fallback(new Error("IndexedDB upgrade blocked"));
     request.onsuccess = () => {
       db = request.result;
+      readyNow();
       db.onversionchange = () => db?.close();
       db.onclose = () => fallback(new Error("IndexedDB closed"));
       if (temporary) {
@@ -161,7 +221,70 @@ function openUnreadStore(account: string, publish: (inbox: Inbox, temporary: boo
   } catch (error) {
     fallback(error);
   }
+  // Account records use string keys. Checkpoints use compound keys in the same
+  // object store so a crash cannot save the cursor without saving the counters.
+  async function checkpoint(peer: string): Promise<Checkpoint | undefined> {
+    await ready;
+    if (closed || temporary || !db) throw new Error("Unread storage unavailable");
+    const req = db.transaction("accounts").objectStore("accounts").get(["mam", account, peer]);
+    return new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  function commitGap(peer: string, prior: Checkpoint | undefined, head: Checkpoint, events: UnreadEvent[], active: () => boolean) {
+    if (!db || closed || temporary) throw new Error("Unread storage unavailable");
+    const tx = db.transaction("accounts", "readwrite");
+    const store = tx.objectStore("accounts");
+    const key = ["mam", account, peer];
+    const check = store.get(key);
+    const read = store.get(account);
+    let next: Inbox | undefined;
+    let accepted = false;
+    return new Promise<boolean>((resolve, reject) => {
+      tx.onabort = () => reject(tx.error ?? new Error("Recovery transaction aborted"));
+      tx.oncomplete = () => {
+        if (next) {
+          show(next);
+          if (!closed) channel?.postMessage("refresh");
+        }
+        resolve(accepted);
+      };
+      read.onsuccess = () => {
+        if (!active() || closed || temporary) return;
+        // Another tab may already have advanced this checkpoint.
+        if (check.result?.id !== prior?.id || check.result?.time !== prior?.time) return;
+        const previous: Inbox = read.result ?? new Map();
+        let merged = events.reduce(updateInbox, previous);
+        // A live copy of the newest stanza may have arrived before the MAM gap.
+        // Restore the archive order so reading that stanza also clears older ones.
+        const data = merged.get(peer);
+        if (data && events.length) {
+          const order = new Map<string, number>();
+          events.forEach((event, i) => {
+            if (event.kind === "arrival") for (const id of event.ids) if (!order.has(id)) order.set(id, i);
+          });
+          const rank = (ids: string[]) => ids.map((id) => order.get(id)).find((n) => n !== undefined);
+          const ranked = data.pending.filter((ids) => rank(ids) !== undefined).sort((a, b) => rank(a)! - rank(b)!);
+          let index = 0;
+          const pending = data.pending.map((ids) => (rank(ids) === undefined ? ids : ranked[index++]));
+          if (pending.some((ids, i) => ids !== data.pending[i])) {
+            merged = new Map(merged).set(peer, { ...data, pending });
+          }
+        }
+        if (merged !== previous) {
+          next = merged;
+          store.put(merged, account);
+        }
+        store.put(head, key);
+        accepted = true;
+      };
+    });
+  }
+
   return {
+    checkpoint,
+    commitGap,
     account,
     refresh,
     record(event: UnreadEvent) {
@@ -270,11 +393,60 @@ export default function Home() {
   const storeRef = useRef<ReturnType<typeof openUnreadStore> | null>(null);
   const [temporaryInbox, setTemporaryInbox] = useState(false);
 
+  const [syncNote, setSyncNote] = useState("");
+  const [syncAttempt, setSyncAttempt] = useState(0);
+  const peerKey = JSON.stringify(roster.map((c) => c.jid).sort());
+  useEffect(() => {
+    const client = clientRef.current;
+    const store = storeRef.current;
+    if (status !== "online" || !jid || !client || !store || !blocklistLoaded || temporaryInbox || store.account !== getBareJid(jid)) return;
+    let cancelled = false;
+    const active = () => !cancelled && clientRef.current === client && storeRef.current === store && client.isOnline && client.jid === jid;
+    async function recover(client: XMPPClient, store: ReturnType<typeof openUnreadStore>) {
+      const peers: string[] = JSON.parse(peerKey);
+      const failed: string[] = [];
+      let baselines = 0;
+      setSyncNote("Checking offline messages…");
+      for (const peer of peers) {
+        if (!active()) return;
+        if (peer === store.account) continue;
+        try {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            const prior = await store.checkpoint(peer);
+            if (!active()) return;
+            const gap = await scanGap(client, peer, prior, active);
+            if (!gap || !active()) return;
+            if (prior && gap.head.id === prior.id) break;
+            const events = client.isBlocked(peer) ? [] : archiveEvents(gap.rows, store.account, peer);
+            const committed = await store.commitGap(peer, prior, gap.head, events, active);
+            if (committed) {
+              if (!prior) baselines++;
+              break;
+            }
+            if (attempt === 2) throw new Error("Another tab changed the checkpoint");
+          }
+        } catch (error) {
+          if (!active()) return;
+          failed.push(peer);
+          console.warn("Unread recovery failed", peer, error);
+        }
+      }
+      if (!active()) return;
+      console.log("Offline unread recovery finished", { contacts: peers.length, baselines, failed });
+      setSyncNote(failed.length ? `Could not check ${failed.join(", ")}` : "Offline messages checked");
+    }
+    void recover(client, store);
+    return () => {
+      cancelled = true;
+    };
+  }, [status, jid, peerKey, blocklistLoaded, temporaryInbox, syncAttempt, blockedJids]);
+
   function resetInbox() {
     storeRef.current?.close();
     storeRef.current = null;
     setInbox(new Map());
     setTemporaryInbox(false);
+    setSyncNote("");
   }
 
   function unreadStore(client: XMPPClient) {
@@ -306,7 +478,10 @@ export default function Home() {
     }
     if (message.type !== "chat" || !message.body || message.replaceId || message.reaction || message.tombstone) return;
     const ids = [message.id, message.originId].filter((id): id is string => !!id);
-    if (!ids.length) ids.push(crypto.randomUUID());
+    if (!ids.length) {
+      const archive = message.stanzaIds.find((item) => item.by === getBareJid(client.jid!));
+      ids.push(archive ? `mam:${archive.id}` : crypto.randomUUID());
+    }
     unreadStore(client)?.record({ kind: "arrival", peer, ids });
   }
 
@@ -1690,6 +1865,14 @@ export default function Home() {
         </div>
       )}
 
+      {status === "online" && !temporaryInbox && blocklistLoaded && (
+        <div className="flex gap-3 items-center text-sm">
+          <span role="status">{syncNote}</span>
+          <button type="button" className="text-blue-600 cursor-pointer" onClick={() => setSyncAttempt((n) => n + 1)}>
+            Check again
+          </button>
+        </div>
+      )}
       {temporaryInbox && <p role="status">Unread counts are temporary because browser storage is unavailable.</p>}
       {status === "online" && totalUnread > 0 && (
         <div aria-live="polite" className="flex flex-wrap items-center gap-2">
