@@ -62,7 +62,7 @@ export function normalizeMessage(message: ChatMessage | ArchivedMessage, myJid: 
     isMine: from === myBareJid,
     deliveryStatus: null,
 
-    markable: message.markable && message.id !== null && !("archiveId" in message),
+    markable: message.markable && message.id !== null,
 
     reply: message.reply,
     replyTargetId: message.originId ?? message.id,
@@ -111,6 +111,8 @@ export function mergeMessages(previous: ConversationMessage[], incoming: Convers
         ...existing,
         archiveId: message.archiveId ?? existing.archiveId,
         originId: message.originId ?? existing.originId,
+        protocolId: existing.protocolId ?? message.protocolId,
+        markable: existing.markable || message.markable,
         timestamp: message.archiveId ? message.timestamp : existing.timestamp,
       };
 

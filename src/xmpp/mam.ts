@@ -183,6 +183,14 @@ export class MAMManager {
 
     const parsed = parseMessage(message);
 
+    console.log("MAM marker debug:", {
+      id: parsed.id,
+      from: parsed.from,
+      markable: parsed.markable,
+      hasMarkableXML: Array.from(message.children).some((child) => child.localName === "markable" && child.namespaceURI === NS.MARKERS),
+      xml: new XMLSerializer().serializeToString(message),
+    });
+
     const sender = parsed.from?.split("/")[0];
     const recipient = parsed.to?.split("/")[0];
 

@@ -1060,25 +1060,27 @@ export default function Home() {
   }
 
   function handleDisplayed(messageId: string): boolean {
-    console.log("Displayed debug:", {
-      messageId,
-      recipient,
-      currentRecipient: recipientRef.current,
-      online: clientRef.current?.isOnline,
-      visibility: document.visibilityState,
-    });
-
     const client = clientRef.current;
 
     if (!client?.isOnline || !recipient || recipient !== recipientRef.current) {
       return false;
     }
 
-    if (document.visibilityState !== "visible") return false;
-    readThrough(recipient, messageId);
+    if (document.visibilityState !== "visible") {
+      return false;
+    }
+
+    const pending = inbox.get(recipient)?.pending ?? [];
+
+    const unread = pending.some((ids) => ids.includes(messageId));
+
+    if (!unread) return false;
+
     const sent = client.markDisplayed(recipient, messageId);
 
     if (sent) {
+      readThrough(recipient, messageId);
+
       console.log("Displayed marker sent:", messageId);
     }
 
