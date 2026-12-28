@@ -920,8 +920,6 @@ export class XMPPClient {
       return;
     }
 
-    sendPresence(socket);
-
     // RFC 6121 — Retrieve roster before initial presence
 
     this._rosterLoaded = false;
@@ -936,7 +934,7 @@ export class XMPPClient {
       return;
     }
 
-    sendPresence(socket);
+    sendPresence(socket, this.currentPresence);
 
     const recovered = this.reconnectAttempts > 0;
 
@@ -992,12 +990,15 @@ export class XMPPClient {
     return id;
   }
 
+  private currentPresence: PresenceOptions = {};
+
   public sendPresence(options: PresenceOptions = {}): void {
     if (!this.socket || !this.isOnline) {
       throw new Error("XMPP client is offline");
     }
 
     sendPresence(this.socket, options);
+    this.currentPresence = { ...options };
   }
 
   public async discoverInfo(to: string, node?: string): Promise<DiscoInfo> {
@@ -1025,6 +1026,7 @@ export class XMPPClient {
   }
 
   public disconnect(): void {
+    this.currentPresence = {};
     this.stopAutoPing();
 
     this._lastPing = null;

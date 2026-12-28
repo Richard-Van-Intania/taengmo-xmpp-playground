@@ -8,6 +8,7 @@ import FileUpload from "@/components/FileUpload";
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import MessageRecoveryPanel from "@/components/MessageRecoveryPanel";
+import PersonalPresence from "@/components/PersonalPresence";
 import RosterPanel from "@/components/RosterPanel";
 import SubscriptionPanel from "@/components/SubscriptionPanel";
 import type { ClientState, MessageRetraction, PingResult, RetractionState, RosterItem, SaveRosterItemOptions, UploadService } from "@/xmpp";
@@ -1847,6 +1848,8 @@ export default function Home() {
           </p>
         </div>
       )}
+
+      {jid && <PersonalPresence key={getBareJid(jid)} clientRef={clientRef} online={status === "online"} />}
 
       {status === "resuming" && (
         <div className="rounded-lg border border-blue-300 bg-blue-50 px-4 py-3 text-sm text-blue-800">
