@@ -22,3 +22,4 @@ export * from "./retraction";
 export * from "./roster";
 export * from "./stream-management";
 export * from "./upload";
+export type { UserProfile } from "./vcard";

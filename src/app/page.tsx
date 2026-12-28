@@ -10,6 +10,7 @@ import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import MessageRecoveryPanel from "@/components/MessageRecoveryPanel";
 import PersonalPresence from "@/components/PersonalPresence";
+import ProfilePanel from "@/components/ProfilePanel";
 import RosterPanel from "@/components/RosterPanel";
 import SubscriptionPanel from "@/components/SubscriptionPanel";
 import type { ClientState, MessageRetraction, PingResult, RetractionState, RosterItem, SaveRosterItemOptions, UploadService } from "@/xmpp";
@@ -1850,6 +1851,7 @@ export default function Home() {
         </div>
       )}
 
+      {jid && status === "online" && <ProfilePanel key={`profile-${jid}`} clientRef={clientRef} account={getBareJid(jid)} />}
       {jid && status === "online" && <AvatarEditor key={`avatar-${getBareJid(jid)}`} account={getBareJid(jid)} clientRef={clientRef} />}
       {jid && <PersonalPresence key={`presence-${getBareJid(jid)}`} clientRef={clientRef} online={status === "online"} />}
 
@@ -1991,6 +1993,9 @@ export default function Home() {
         onDismiss={handleDismissMessage}
       />
 
+      {status === "online" && jid && recipient && blocklistLoaded && !isRecipientBlocked && recipient !== getBareJid(jid) && (
+        <ProfilePanel key={`contact-profile-${jid}-${recipient}`} clientRef={clientRef} account={getBareJid(jid)} peer={recipient} />
+      )}
       {status === "online" && recipient && (
         <div className="flex w-full max-w-2xl items-center justify-between">
           <span className="flex items-center gap-2 font-medium">

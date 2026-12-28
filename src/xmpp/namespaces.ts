@@ -7,6 +7,9 @@ export const NS = {
   BIND: "urn:ietf:params:xml:ns:xmpp-bind",
   SESSION: "urn:ietf:params:xml:ns:xmpp-session",
 
+  // XEP-0054
+  VCARD: "vcard-temp",
+
   // XEP-0030
   DISCO_INFO: "http://jabber.org/protocol/disco#info",
   DISCO_ITEMS: "http://jabber.org/protocol/disco#items",

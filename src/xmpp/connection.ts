@@ -21,6 +21,7 @@ import { acknowledgeRosterPush, parseRosterPush, type RosterItem, type RosterPus
 import { createManagedSocket, type PendingStanza, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type SubscriptionAction, sendSubscription } from "./subscriptions";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
+import { getProfile, saveOwnProfile, type UserProfile } from "./vcard";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "resuming" | "online" | "reconnecting" | "error";
 
@@ -994,6 +995,20 @@ export class XMPPClient {
     }
 
     return id;
+  }
+
+  public async getProfile(jid?: string): Promise<UserProfile> {
+    const account = this.jid?.split("/")[0];
+    const peer = jid?.split("/")[0];
+    if (!this.isOnline || !this.iq || !account) throw new Error("XMPP is offline");
+    if (peer && this.isBlocked(peer)) throw new Error("Contact is blocked");
+    return getProfile(this.iq, account, peer);
+  }
+
+  public async saveProfile(original: UserProfile, draft: UserProfile): Promise<UserProfile> {
+    const account = this.jid?.split("/")[0];
+    if (!this.isOnline || !this.iq || !account) throw new Error("XMPP is offline");
+    return saveOwnProfile(this.iq, account, original, draft);
   }
 
   private capsVersion?: string;
