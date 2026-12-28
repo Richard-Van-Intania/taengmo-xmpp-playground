@@ -1,9 +1,9 @@
 "use client";
-
 import { type FormEvent, useState } from "react";
 import type { RosterItem, SaveRosterItemOptions } from "@/xmpp";
 
 interface Props {
+  unreadCounts: ReadonlyMap<string, number>;
   contacts: RosterItem[];
   selectedJid: string | null;
   onSelect: (jid: string) => void;
@@ -14,7 +14,7 @@ interface Props {
   onRefresh: () => Promise<void>;
 }
 
-export default function RosterPanel({ contacts, selectedJid, onSelect, disabled, blockedJids, onSave, onRemove, onRefresh }: Props) {
+export default function RosterPanel({ unreadCounts, contacts, selectedJid, onSelect, disabled, blockedJids, onSave, onRemove, onRefresh }: Props) {
   const [editing, setEditing] = useState<RosterItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -95,6 +95,11 @@ export default function RosterPanel({ contacts, selectedJid, onSelect, disabled,
             <button type="button" disabled={disabled} aria-pressed={selected} className="min-w-0 flex-1 cursor-pointer py-3 text-left" onClick={() => onSelect(c.jid)}>
               <span className="block break-all font-medium">
                 {c.name || c.jid}
+                {unreadCounts.has(c.jid) && (
+                  <span aria-label={`${unreadCounts.get(c.jid)} unread`} role="img" className="ml-2 inline-flex min-w-5 justify-center rounded-full bg-blue-600 px-1.5 text-xs font-bold leading-5 text-white">
+                    {unreadCounts.get(c.jid)}
+                  </span>
+                )}
                 {blocked && <span className="ml-2 text-xs text-red-600">Blocked</span>}
               </span>
               {c.name && <span className="block break-all text-sm opacity-75">{c.jid}</span>}
@@ -126,7 +131,7 @@ export default function RosterPanel({ contacts, selectedJid, onSelect, disabled,
               className="cursor-pointer text-sm text-red-600"
               disabled={locked}
               onClick={() => {
-                if (window.confirm(`Remove ${c.jid}? This can also cancel presence subscriptions.`))
+                if (window.confirm("Remove " + c.jid + "? This can also cancel presence subscriptions."))
                   void run(async () => {
                     await onRemove(c.jid);
                     if (editing?.jid === c.jid) setEditing(null);

@@ -1,0 +1,58 @@
+# Start
+docker compose up -d
+
+# Stop
+docker compose stop
+
+# Restart
+docker compose restart
+
+docker compose restart ejabberd
+
+# Stop and remove containers
+docker compose down
+
+docker compose down -v
+
+# Check connected users
+docker compose exec ejabberd ejabberdctl connected_users
+
+# Enter container
+docker compose exec ejabberd sh
+
+# Check ejabberd status
+docker compose exec ejabberd ejabberdctl status
+
+docker exec -it taengmo-ejabberd \
+  ejabberdctl delete_old_mam_messages all 0
+
+
+docker exec -it taengmo-ejabberd \
+  ejabberdctl delete_old_messages 0
+
+
+http://localhost:5280/admin/
+admin@localhost
+934df2e78e97c14e61594d518c56147941989c0bf47478694432ddb830df5451
+
+
+alice@localhost
+d6f318c6bea3237ce95ec81fbbbe2146f697c30cc03effbeefb923fa7f068bfe
+
+bob@localhost
+dc11f2c73f1ed622faa3760aec37e7f935ade568af842e4cc87026830a1fa308
+
+| Username | JID |
+|---|---|
+| charlie | charlie@localhost |
+| david | david@localhost |
+| emma | emma@localhost |
+| frank | frank@localhost |
+| grace | grace@localhost |
+| henry | henry@localhost |
+| ivy | ivy@localhost |
+| jack | jack@localhost |
+| kate | kate@localhost |
+| leo | leo@localhost |
+
+3c3a18dfa9fa00659fdb16404ef45447dbea6cb28f9e4cfcbd5d851db81100e2

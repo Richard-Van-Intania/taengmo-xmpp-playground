@@ -36,6 +36,35 @@ import {
   XMPPClient,
 } from "@/xmpp";
 
+type UnreadEvent = { kind: "arrival"; peer: string; ids: string[] } | { kind: "read" | "remove"; peer: string; id: string };
+
+type Inbox = Map<string, { pending: string[][]; seen: Set<string> }>;
+
+// Each entry holds aliases for one live message. Archive pages never increment counts.
+function updateInbox(previous: Inbox, event: UnreadEvent): Inbox {
+  const { peer } = event;
+  const current = previous.get(peer) ?? { pending: [] as string[][], seen: new Set<string>() };
+  let pending = current.pending;
+  let seen = current.seen;
+  if (event.kind === "arrival") {
+    if (!event.ids.length || event.ids.some((id) => seen.has(id) || pending.some((row) => row.includes(id)))) return previous;
+    pending = [...pending, event.ids];
+  } else {
+    const index = pending.findIndex((row) => row.includes(event.id));
+    if (index < 0 && seen.has(event.id)) return previous;
+    seen = new Set(seen);
+    seen.add(event.id);
+    if (index >= 0) {
+      const start = event.kind === "read" ? 0 : index;
+      for (const ids of pending.slice(start, index + 1)) for (const id of ids) seen.add(id);
+      pending = [...pending.slice(0, start), ...pending.slice(index + 1)];
+    }
+    // Retain recent IDs to ignore late Carbons after an item was read.
+    if (seen.size > 2048) seen = new Set(Array.from(seen).slice(-2048));
+  }
+  return new Map(previous).set(peer, { pending, seen });
+}
+
 export default function Home() {
   const clientRef = useRef<XMPPClient | null>(null);
 
@@ -124,10 +153,44 @@ export default function Home() {
     return [...displayedMessages].reverse().find((message) => message.isMine);
   }, [displayedMessages]);
 
-  const [activity, setActivity] = useState<string[]>([]);
+  const [inbox, setInbox] = useState<Inbox>(() => new Map());
+  const unreadCounts = useMemo(() => new Map(Array.from(inbox, ([peer, data]) => [peer, data.pending.length] as const).filter(([, n]) => n > 0)), [inbox]);
+  const totalUnread = Array.from(unreadCounts.values()).reduce((a, b) => a + b, 0);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const account = jid ? getBareJid(jid) : null;
 
-  function noteActivity(peer: string) {
-    setActivity((previous) => (previous.includes(peer) ? previous : [...previous, peer]));
+  useEffect(() => {
+    if (!account || typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(`xmpp-read-${account}`);
+    channelRef.current = channel;
+    channel.onmessage = ({ data }) => {
+      const active = clientRef.current?.jid;
+      if (!active || getBareJid(active) !== account || data?.kind !== "read" || typeof data.peer !== "string" || typeof data.id !== "string") return;
+      setInbox((previous) => updateInbox(previous, data));
+    };
+    return () => {
+      channelRef.current = null;
+      channel.close();
+    };
+  }, [account]);
+
+  function readThrough(peer: string, id: string) {
+    const event: UnreadEvent = { kind: "read", peer, id };
+    setInbox((previous) => updateInbox(previous, event));
+    if (channelRef.current?.name === `xmpp-read-${account}`) channelRef.current?.postMessage(event);
+  }
+
+  function trackIncoming(client: XMPPClient, peer: string, message: Parameters<typeof normalizeMessage>[0]) {
+    if (!peer || !client.jid || peer === getBareJid(client.jid) || client.isBlocked(peer)) return;
+    if (message.retractId) {
+      const id = message.retractId;
+      setInbox((previous) => updateInbox(previous, { kind: "remove", peer, id }));
+      return;
+    }
+    if (message.type !== "chat" || !message.body || message.replaceId || message.reaction || message.tombstone) return;
+    const ids = [message.id, message.originId].filter((id): id is string => !!id);
+    if (!ids.length) ids.push(crypto.randomUUID());
+    setInbox((previous) => updateInbox(previous, { kind: "arrival", peer, ids }));
   }
 
   function selectConversation(contact: string) {
@@ -146,7 +209,6 @@ export default function Home() {
     resetCorrections();
     setRetractions(new Map());
     setRecoveryError(null);
-    setActivity((previous) => previous.filter((peer) => peer !== next));
 
     console.log("Conversation selected:", next);
     void loadHistory(client, next);
@@ -157,7 +219,7 @@ export default function Home() {
 
     setRecoverableMessages([]);
 
-    setActivity([]);
+    setInbox(new Map());
     setRecoveryError(null);
     setRetractions(new Map());
     recipientRef.current = recipient;
@@ -257,7 +319,7 @@ export default function Home() {
 
       if (status === "disconnected" || status === "error") {
         setRoster([]);
-        setActivity([]);
+        setInbox(new Map());
       }
     };
 
@@ -296,8 +358,8 @@ export default function Home() {
       if (!incoming) return;
 
       const peer = getBareJid(incoming.from);
+      if (!incoming.isMine) trackIncoming(client, peer, message);
       if (peer !== recipientRef.current) {
-        if (!client.isBlocked(peer)) noteActivity(peer);
         return;
       }
 
@@ -390,8 +452,8 @@ export default function Home() {
 
       const peer = direction === "sent" ? message.to?.split("/")[0] : message.from?.split("/")[0];
 
+      if (peer && direction === "received") trackIncoming(client, peer, message);
       if (peer !== recipientRef.current) {
-        if (peer && direction === "received" && message.body && !client.isBlocked(peer)) noteActivity(peer);
         return;
       }
 
@@ -550,7 +612,9 @@ export default function Home() {
     client.onRetraction = (retraction) => {
       if (clientRef.current !== client) return;
 
-      if (getBareJid(retraction.from) !== recipientRef.current) return;
+      const peer = getBareJid(retraction.from);
+      setInbox((previous) => updateInbox(previous, { kind: "remove", peer, id: retraction.targetId }));
+      if (peer !== recipientRef.current) return;
 
       setRetractions((previous) => applyRetraction(previous, retraction));
     };
@@ -1002,6 +1066,8 @@ export default function Home() {
       return false;
     }
 
+    if (document.visibilityState !== "visible") return false;
+    readThrough(recipient, messageId);
     const sent = client.markDisplayed(recipient, messageId);
 
     if (sent) {
@@ -1501,17 +1567,18 @@ export default function Home() {
         </div>
       )}
 
-      {status === "online" && activity.length > 0 && (
+      {status === "online" && totalUnread > 0 && (
         <div aria-live="polite" className="flex flex-wrap items-center gap-2">
-          New messages
-          {activity.map((peer) => (
+          Unread ({totalUnread})
+          {Array.from(unreadCounts, ([peer, count]) => (
             <button type="button" key={peer} className="rounded bg-blue-100 px-3 py-1 text-blue-900" onClick={() => selectConversation(peer)}>
-              {peer}
+              {peer} ({count})
             </button>
           ))}
         </div>
       )}
       <RosterPanel
+        unreadCounts={unreadCounts}
         selectedJid={recipient}
         onSelect={selectConversation}
         key={`roster-${jid ?? "offline"}`}
@@ -1596,6 +1663,18 @@ export default function Home() {
         <>
           <div className="flex w-full max-w-5xl items-center justify-between text-sm text-gray-500">
             <span>{messages.length} messages</span>
+            {recipient && unreadCounts.has(recipient) && (
+              <button
+                type="button"
+                className="cursor-pointer text-blue-600"
+                onClick={() => {
+                  const last = inbox.get(recipient)?.pending.at(-1)?.[0];
+                  if (last && recipient === recipientRef.current) readThrough(recipient, last);
+                }}
+              >
+                Mark as read ({unreadCounts.get(recipient)})
+              </button>
+            )}
 
             <span>{historyCursor && hasMoreHistory ? "More history available" : ""}</span>
           </div>
