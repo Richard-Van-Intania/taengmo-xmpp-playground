@@ -1,4 +1,5 @@
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
+import { type Avatar, answerCapabilities, avatarEvent, capabilityVersion, fetchAvatar, publishAvatar } from "./avatar";
 import { acknowledgeBlockingPush, applyBlockingPush, type BlockingPush, blockUsers, getBlocklist, parseBlockingPush, unblockAllUsers, unblockUsers } from "./blocking";
 import { type CarbonMessage, enableCarbons, isCarbonMessage, parseCarbonMessage } from "./carbons";
 import { type ChatState, type ChatStateNotification, parseChatState, sendChatState } from "./chat-state";
@@ -487,6 +488,7 @@ export class XMPPClient {
 
   private async processStanza(data: string, root: Element, socket: WebSocket, iq: IQManager): Promise<void> {
     if (iq.handleResponse(root)) return;
+    if (this.capsVersion && answerCapabilities(socket, root, this.capsVersion)) return;
 
     // RFC 6121 — Roster push
 
@@ -635,6 +637,8 @@ export class XMPPClient {
         if (root.namespaceURI !== NS.CLIENT) break;
 
         if (this.mam?.handleMessage(root)) break;
+        const owner = avatarEvent(root);
+        if (owner && !this.isBlocked(owner)) this.onAvatarChange?.(owner);
 
         // XEP-0280 Message Carbons
         if (isCarbonMessage(root)) {
@@ -934,7 +938,9 @@ export class XMPPClient {
       return;
     }
 
-    sendPresence(socket, this.currentPresence);
+    this.capsVersion = await capabilityVersion();
+    if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+    sendPresence(socket, this.currentPresence, this.capsVersion);
 
     const recovered = this.reconnectAttempts > 0;
 
@@ -990,6 +996,22 @@ export class XMPPClient {
     return id;
   }
 
+  private capsVersion?: string;
+  public onAvatarChange?: (peer: string) => void;
+
+  public async getAvatar(peer: string, cached?: Avatar): Promise<Avatar | null> {
+    if (!this.isOnline || !this.iq || this.isBlocked(peer)) return null;
+    return fetchAvatar(this.iq, peer, cached, peer === this.jid?.split("/")[0]);
+  }
+
+  public async setAvatar(png: Blob | null): Promise<void> {
+    const iq = this.iq;
+    const owner = this.jid?.split("/")[0];
+    if (!this.isOnline || !iq || !owner) throw new Error("XMPP is offline");
+    await publishAvatar(iq, owner, png);
+    if (this.iq === iq) this.onAvatarChange?.(owner);
+  }
+
   private currentPresence: PresenceOptions = {};
 
   public sendPresence(options: PresenceOptions = {}): void {
@@ -997,7 +1019,7 @@ export class XMPPClient {
       throw new Error("XMPP client is offline");
     }
 
-    sendPresence(this.socket, options);
+    sendPresence(this.socket, options, this.capsVersion);
     this.currentPresence = { ...options };
   }
 

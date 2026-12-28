@@ -2,6 +2,8 @@
 import { type FormEvent, useState } from "react";
 import type { RosterItem, SaveRosterItemOptions } from "@/xmpp";
 
+import { Avatar } from "./Avatar";
+
 interface Props {
   unreadCounts: ReadonlyMap<string, number>;
   contacts: RosterItem[];
@@ -92,6 +94,7 @@ export default function RosterPanel({ unreadCounts, contacts, selectedJid, onSel
         const blocked = blockedJids.has(c.jid) || blockedJids.has(c.jid.split("@")[1]);
         return (
           <div key={c.jid} className={`flex items-center gap-3 rounded-lg px-3 ${selected ? "bg-blue-100 text-blue-950" : "hover:bg-gray-100 hover:text-gray-950"}`}>
+            <Avatar jid={c.jid} label={c.name ?? c.jid} />
             <button type="button" disabled={disabled} aria-pressed={selected} className="min-w-0 flex-1 cursor-pointer py-3 text-left" onClick={() => onSelect(c.jid)}>
               <span className="block break-all font-medium">
                 {c.name || c.jid}

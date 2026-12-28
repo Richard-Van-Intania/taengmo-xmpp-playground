@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Avatar, AvatarEditor, AvatarProvider } from "@/components/Avatar";
 import BlocklistPanel from "@/components/BlocklistPanel";
 import ConnectDialog, { type ConnectCredentials } from "@/components/ConnectDialog";
 import FileUpload from "@/components/FileUpload";
@@ -1833,7 +1834,7 @@ export default function Home() {
 
   const messagingDisabled = !recipient || status !== "online" || !blocklistLoaded || isRecipientBlocked || blockingLoading;
 
-  return (
+  const playground = (
     <main className="flex flex-col items-center gap-4 p-10">
       <h1 className="text-2xl font-bold">XMPP Playground</h1>
 
@@ -1849,6 +1850,7 @@ export default function Home() {
         </div>
       )}
 
+      {jid && status === "online" && <AvatarEditor key={getBareJid(jid)} account={getBareJid(jid)} clientRef={clientRef} />}
       {jid && <PersonalPresence key={getBareJid(jid)} clientRef={clientRef} online={status === "online"} />}
 
       {status === "resuming" && (
@@ -1991,7 +1993,10 @@ export default function Home() {
 
       {status === "online" && recipient && (
         <div className="flex w-full max-w-2xl items-center justify-between">
-          <span className="font-medium">{recipient}</span>
+          <span className="flex items-center gap-2 font-medium">
+            <Avatar jid={recipient} />
+            {recipient}
+          </span>
 
           {blockedJids.has(recipient) ? (
             <button type="button" disabled={blockingLoading || !blocklistLoaded} onClick={() => void handleUnblock(recipient)} className="cursor-pointer rounded-lg bg-green-600 px-4 py-2 text-sm text-white disabled:opacity-50">
@@ -2178,6 +2183,14 @@ export default function Home() {
         </button>
       )}
     </main>
+  );
+
+  const account = jid && status === "online" ? getBareJid(jid) : null;
+  const peers = blocklistLoaded ? [...roster.map((contact) => contact.jid), ...(recipient ? [recipient] : [])].filter((peer) => !blockedJids.has(peer) && !blockedJids.has(peer.split("@")[1])) : [];
+  return (
+    <AvatarProvider clientRef={clientRef} account={account} peers={peers}>
+      {playground}
+    </AvatarProvider>
   );
 }
 

@@ -1,3 +1,4 @@
+import { appendCapabilities } from "./avatar";
 import { NS } from "./namespaces";
 
 export type PresenceShow = "away" | "chat" | "dnd" | "xa";
@@ -17,7 +18,7 @@ export interface PresenceOptions {
   priority?: number;
 }
 
-export function sendPresence(socket: WebSocket, options: PresenceOptions = {}): void {
+export function sendPresence(socket: WebSocket, options: PresenceOptions = {}, capsVersion?: string): void {
   if (socket.readyState !== WebSocket.OPEN) {
     throw new Error("WebSocket is not connected");
   }
@@ -46,6 +47,7 @@ export function sendPresence(socket: WebSocket, options: PresenceOptions = {}): 
     presence.appendChild(priority);
   }
 
+  if (capsVersion) appendCapabilities(presence, capsVersion);
   socket.send(new XMLSerializer().serializeToString(presence));
 }
 

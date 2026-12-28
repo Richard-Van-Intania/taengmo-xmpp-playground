@@ -3,6 +3,7 @@
 
 import { type UIEvent, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { type ConversationMessage, getBareJid, isTrustedUploadUrl, type ReactionState } from "@/xmpp";
+import { Avatar } from "./Avatar";
 import MessageAttachment from "./MessageAttachment";
 import MessageEditor from "./MessageEditor";
 import MessageReactions from "./MessageReactions";
@@ -322,7 +323,10 @@ export default function MessageList({
               data-display-id={!message.isMine && message.markable ? message.id : undefined}
               className={`flex shrink-0 flex-col gap-1 ${message.isMine ? "items-end" : "items-start"}`}
             >
-              <span className="text-xs text-gray-500">{message.isMine ? "You" : message.from.split("/")[0]}</span>
+              <span className="flex items-center gap-2 text-xs text-gray-500">
+                <Avatar jid={message.isMine ? myJid : message.from} />
+                {message.isMine ? "You" : message.from.split("/")[0]}
+              </span>
 
               <div className={`max-w-[90%] rounded-2xl px-4 py-2 ${message.isMine ? "rounded-br-sm bg-blue-600 text-white" : "rounded-bl-sm bg-gray-100 text-gray-900 dark:bg-neutral-800 dark:text-white"}`}>
                 {message.isMine && message.protocolId !== null && editingId === message.protocolId ? (
