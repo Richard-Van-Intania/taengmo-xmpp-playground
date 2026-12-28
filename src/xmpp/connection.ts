@@ -18,6 +18,7 @@ import { buildRetryXml, MessageRecoveryQueue, type ReconciliationResult, type Re
 import { type MessageRetraction, type SendRetractionOptions, sendRetraction } from "./retraction";
 import { acknowledgeRosterPush, parseRosterPush, type RosterItem, type RosterPush, removeRosterItem, requestRoster, type SaveRosterItemOptions, saveRosterItem } from "./roster";
 import { createManagedSocket, type PendingStanza, type StreamManagement, type StreamManagementInfo } from "./stream-management";
+import { type SubscriptionAction, sendSubscription } from "./subscriptions";
 import { type UploadedFile, type UploadOptions, uploadFile } from "./upload";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "authenticating" | "authenticated" | "binding" | "resuming" | "online" | "reconnecting" | "error";
@@ -43,6 +44,19 @@ export interface XMPPClientOptions {
 }
 
 export class XMPPClient {
+  public onSubscriptionPresence?: (element: Element) => void;
+
+  public sendPresenceSubscription(peer: string, action: SubscriptionAction): void {
+    const socket = this.socket;
+    if (!this.isOnline || !this.jid || !socket || socket.readyState !== WebSocket.OPEN) {
+      throw new Error("XMPP is offline");
+    }
+    if (peer === this.jid.split("/")[0] || this.isBlocked(peer)) {
+      throw new Error("Presence action unavailable for this contact");
+    }
+    sendSubscription(socket, peer, action);
+  }
+
   private socket: WebSocket | null = null;
 
   private iq: IQManager | null = null;
@@ -299,6 +313,14 @@ export class XMPPClient {
     }
 
     this.socket = socket;
+    socket.addEventListener("message", (event: MessageEvent) => {
+      if (this.socket !== socket || !this.jid || typeof event.data !== "string") return;
+      if (!/^\s*<(?:[\w.-]+:)?presence(?=[\s/>])/.test(event.data)) return;
+      const element = new DOMParser().parseFromString(event.data, "application/xml").documentElement;
+      if (element.localName === "presence" && element.namespaceURI === "jabber:client") {
+        this.onSubscriptionPresence?.(element);
+      }
+    });
 
     const iq = new IQManager(socket, this.options.domain);
 

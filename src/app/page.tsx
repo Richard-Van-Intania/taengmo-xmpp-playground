@@ -9,6 +9,7 @@ import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import MessageRecoveryPanel from "@/components/MessageRecoveryPanel";
 import RosterPanel from "@/components/RosterPanel";
+import SubscriptionPanel from "@/components/SubscriptionPanel";
 import type { ClientState, MessageRetraction, PingResult, RetractionState, RosterItem, SaveRosterItemOptions, UploadService } from "@/xmpp";
 import {
   applyCorrection,
@@ -36,6 +37,7 @@ import {
   toggleEmoji,
   XMPPClient,
 } from "@/xmpp";
+import { answered, emptyPresence, receivePresence, reconcilePresence } from "@/xmpp/subscriptions";
 
 type UnreadEvent = { kind: "arrival"; peer: string; ids: string[] } | { kind: "read" | "remove"; peer: string; id: string };
 
@@ -369,6 +371,7 @@ export default function Home() {
 
   const [blockingError, setBlockingError] = useState<string | null>(null);
 
+  const [presenceBook, setPresenceBook] = useState(emptyPresence);
   const [roster, setRoster] = useState<RosterItem[]>([]);
 
   const isRecipientBlocked = recipient ? blockedJids.has(recipient) || blockedJids.has(recipient.split("@")[1]) : false;
@@ -566,6 +569,12 @@ export default function Home() {
     });
 
     clientRef.current = client;
+    setPresenceBook(emptyPresence());
+    client.onSubscriptionPresence = (element) => {
+      const own = client.jid;
+      if (clientRef.current !== client || !own) return;
+      setPresenceBook((previous) => receivePresence(previous, element, own));
+    };
 
     client.onStatusChange = (status) => {
       if (clientRef.current !== client) return;
@@ -573,6 +582,7 @@ export default function Home() {
       console.log("Status:", status);
 
       setStatus(status);
+      if (status === "binding" || status === "disconnected" || status === "error") setPresenceBook(emptyPresence());
 
       if (status === "online" || status === "disconnected" || status === "error") {
         setReconnectInfo(null);
@@ -943,6 +953,18 @@ export default function Home() {
       if (clientRef.current !== client) return;
 
       setBlockedJids(new Set(jids));
+      const blockedNow = new Set(jids);
+      setPresenceBook((previous) => {
+        const requests = new Set(previous.requests);
+        const resources = new Map(previous.resources);
+        for (const peer of [...requests, ...resources.keys()]) {
+          if (blockedNow.has(peer) || blockedNow.has(peer.split("@")[1])) {
+            requests.delete(peer);
+            resources.delete(peer);
+          }
+        }
+        return { ...previous, requests, resources };
+      });
 
       console.table(
         Array.from(jids).map((jid) => ({
@@ -961,6 +983,7 @@ export default function Home() {
       if (clientRef.current !== client) return;
 
       setRoster(contacts);
+      setPresenceBook((previous) => reconcilePresence(previous, contacts));
 
       console.table(
         contacts.map((contact) => ({
@@ -1883,6 +1906,21 @@ export default function Home() {
             </button>
           ))}
         </div>
+      )}
+      {status === "online" && blocklistLoaded && (
+        <SubscriptionPanel
+          contacts={roster}
+          state={presenceBook}
+          blocked={blockedJids}
+          send={(peer, action) => {
+            const client = clientRef.current;
+            if (!client?.isOnline || client.jid !== jid) throw new Error("Connection changed");
+            client.sendPresenceSubscription(peer, action);
+            if (action === "subscribed" || action === "unsubscribed") {
+              setPresenceBook((previous) => answered(previous, peer));
+            }
+          }}
+        />
       )}
       <RosterPanel
         unreadCounts={unreadCounts}
