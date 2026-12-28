@@ -188,6 +188,17 @@ export default function MessageList({
         return;
       }
 
+      console.table(
+        messages.slice(-5).map((message) => ({
+          id: message.id,
+          protocolId: message.protocolId,
+          archiveId: message.archiveId,
+          isMine: message.isMine,
+          markable: message.markable,
+          visible: visibleIds.has(message.id),
+        })),
+      );
+
       const previousIndex = messages.findIndex((message) => !message.isMine && message.id === lastDisplayedRef.current);
 
       for (let index = messages.length - 1; index > previousIndex; index--) {
@@ -197,7 +208,9 @@ export default function MessageList({
           continue;
         }
 
-        if (onDisplayed(message.id)) {
+        if (!message.protocolId) continue;
+
+        if (onDisplayed(message.protocolId)) {
           lastDisplayedRef.current = message.id;
         }
 
@@ -228,6 +241,11 @@ export default function MessageList({
         threshold: [0, 0.5],
       },
     );
+
+    console.log("Display observer initialized:", {
+      messages: messages.length,
+      markable: messages.filter((message) => !message.isMine && message.markable).length,
+    });
 
     const elements = container.querySelectorAll<HTMLElement>("[data-display-id]");
 

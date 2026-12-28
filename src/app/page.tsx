@@ -1060,6 +1060,14 @@ export default function Home() {
   }
 
   function handleDisplayed(messageId: string): boolean {
+    console.log("Displayed debug:", {
+      messageId,
+      recipient,
+      currentRecipient: recipientRef.current,
+      online: clientRef.current?.isOnline,
+      visibility: document.visibilityState,
+    });
+
     const client = clientRef.current;
 
     if (!client?.isOnline || !recipient || recipient !== recipientRef.current) {
