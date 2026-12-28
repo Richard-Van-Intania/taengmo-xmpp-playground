@@ -65,6 +65,117 @@ function updateInbox(previous: Inbox, event: UnreadEvent): Inbox {
   return new Map(previous).set(peer, { pending, seen });
 }
 
+// Step 23H. IndexedDB structured cloning preserves Maps, Sets and identifier aliases.
+// One read/modify/write transaction per event avoids stale snapshots from another tab.
+function openUnreadStore(account: string, publish: (inbox: Inbox, temporary: boolean) => void) {
+  let db: IDBDatabase | undefined;
+  let channel: BroadcastChannel | undefined;
+  let closed = false;
+  let temporary = false;
+  let local: Inbox = new Map();
+  const waiting: UnreadEvent[] = [];
+  const transactions = new Map<IDBTransaction, UnreadEvent | undefined>();
+
+  function show(next: Inbox) {
+    local = next;
+    if (!closed) publish(next, temporary);
+  }
+
+  function fallback(error: unknown) {
+    if (temporary) return;
+    temporary = true;
+    console.warn("Unread storage unavailable", error);
+    for (const event of transactions.values()) if (event) local = updateInbox(local, event);
+    transactions.clear();
+    for (const event of waiting.splice(0)) local = updateInbox(local, event);
+    db?.close();
+    show(local);
+  }
+
+  function run(event?: UnreadEvent) {
+    if (temporary) {
+      if (event) show(updateInbox(local, event));
+      return;
+    }
+    if (!db) {
+      if (event) waiting.push(event);
+      return;
+    }
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction("accounts", event ? "readwrite" : "readonly");
+    } catch (error) {
+      if (event) waiting.push(event);
+      fallback(error);
+      return;
+    }
+    transactions.set(tx, event);
+    let next: Inbox;
+    let changed = false;
+    tx.onabort = () => fallback(tx.error);
+    tx.oncomplete = () => {
+      transactions.delete(tx);
+      if (temporary) return;
+      show(next);
+      if (changed) channel?.postMessage("refresh");
+      if (closed && !transactions.size) channel?.close();
+    };
+    const store = tx.objectStore("accounts");
+    const get = store.get(account);
+    get.onsuccess = () => {
+      const current: Inbox = get.result ?? new Map();
+      next = event ? updateInbox(current, event) : current;
+      changed = next !== current;
+      if (changed) store.put(next, account);
+    };
+  }
+  const refresh = () => {
+    if (!closed && db && !temporary) run();
+  };
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel(`taengmo-unread-v1-${account}`);
+      channel.onmessage = refresh;
+    }
+  } catch (error) {
+    console.warn("Unread tab sync unavailable", error);
+  }
+  window.addEventListener("focus", refresh);
+  try {
+    const request = indexedDB.open("taengmo-xmpp-unread", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("accounts");
+    request.onerror = () => fallback(request.error);
+    request.onblocked = () => fallback(new Error("IndexedDB upgrade blocked"));
+    request.onsuccess = () => {
+      db = request.result;
+      db.onversionchange = () => db?.close();
+      db.onclose = () => fallback(new Error("IndexedDB closed"));
+      if (temporary) {
+        db.close();
+        return;
+      }
+      if (!closed) run();
+      for (const event of waiting.splice(0)) run(event);
+      if (closed) db.close();
+    };
+  } catch (error) {
+    fallback(error);
+  }
+  return {
+    account,
+    refresh,
+    record(event: UnreadEvent) {
+      if (!closed) run(event);
+    },
+    close() {
+      closed = true;
+      window.removeEventListener("focus", refresh);
+      if (!transactions.size && !waiting.length) channel?.close();
+      db?.close();
+    },
+  };
+}
+
 export default function Home() {
   const clientRef = useRef<XMPPClient | null>(null);
 
@@ -156,41 +267,47 @@ export default function Home() {
   const [inbox, setInbox] = useState<Inbox>(() => new Map());
   const unreadCounts = useMemo(() => new Map(Array.from(inbox, ([peer, data]) => [peer, data.pending.length] as const).filter(([, n]) => n > 0)), [inbox]);
   const totalUnread = Array.from(unreadCounts.values()).reduce((a, b) => a + b, 0);
-  const channelRef = useRef<BroadcastChannel | null>(null);
-  const account = jid ? getBareJid(jid) : null;
+  const storeRef = useRef<ReturnType<typeof openUnreadStore> | null>(null);
+  const [temporaryInbox, setTemporaryInbox] = useState(false);
 
-  useEffect(() => {
-    if (!account || typeof BroadcastChannel === "undefined") return;
-    const channel = new BroadcastChannel(`xmpp-read-${account}`);
-    channelRef.current = channel;
-    channel.onmessage = ({ data }) => {
-      const active = clientRef.current?.jid;
-      if (!active || getBareJid(active) !== account || data?.kind !== "read" || typeof data.peer !== "string" || typeof data.id !== "string") return;
-      setInbox((previous) => updateInbox(previous, data));
-    };
-    return () => {
-      channelRef.current = null;
-      channel.close();
-    };
-  }, [account]);
+  function resetInbox() {
+    storeRef.current?.close();
+    storeRef.current = null;
+    setInbox(new Map());
+    setTemporaryInbox(false);
+  }
+
+  function unreadStore(client: XMPPClient) {
+    if (!client.jid || clientRef.current !== client) return;
+    const account = getBareJid(client.jid);
+    if (storeRef.current?.account !== account) {
+      storeRef.current?.close();
+      storeRef.current = openUnreadStore(account, (next, temporary) => {
+        if (clientRef.current !== client) return;
+        setInbox(next);
+        setTemporaryInbox(temporary);
+      });
+    }
+    return storeRef.current;
+  }
 
   function readThrough(peer: string, id: string) {
-    const event: UnreadEvent = { kind: "read", peer, id };
-    setInbox((previous) => updateInbox(previous, event));
-    if (channelRef.current?.name === `xmpp-read-${account}`) channelRef.current?.postMessage(event);
+    const client = clientRef.current;
+    if (!client?.isOnline || peer !== recipientRef.current) return;
+    unreadStore(client)?.record({ kind: "read", peer, id });
   }
 
   function trackIncoming(client: XMPPClient, peer: string, message: Parameters<typeof normalizeMessage>[0]) {
     if (!peer || !client.jid || peer === getBareJid(client.jid) || client.isBlocked(peer)) return;
     if (message.retractId) {
       const id = message.retractId;
-      setInbox((previous) => updateInbox(previous, { kind: "remove", peer, id }));
+      unreadStore(client)?.record({ kind: "remove", peer, id });
       return;
     }
     if (message.type !== "chat" || !message.body || message.replaceId || message.reaction || message.tombstone) return;
     const ids = [message.id, message.originId].filter((id): id is string => !!id);
     if (!ids.length) ids.push(crypto.randomUUID());
-    setInbox((previous) => updateInbox(previous, { kind: "arrival", peer, ids }));
+    unreadStore(client)?.record({ kind: "arrival", peer, ids });
   }
 
   function selectConversation(contact: string) {
@@ -219,7 +336,7 @@ export default function Home() {
 
     setRecoverableMessages([]);
 
-    setInbox(new Map());
+    resetInbox();
     setRecoveryError(null);
     setRetractions(new Map());
     recipientRef.current = recipient;
@@ -319,7 +436,7 @@ export default function Home() {
 
       if (status === "disconnected" || status === "error") {
         setRoster([]);
-        setInbox(new Map());
+        resetInbox();
       }
     };
 
@@ -333,6 +450,7 @@ export default function Home() {
       console.log("CSI supported:", client.csiSupported);
 
       setJid(jid);
+      unreadStore(client)?.refresh();
 
       setCsiSupported(client.csiSupported);
 
@@ -552,6 +670,7 @@ export default function Home() {
       if (peer) void loadHistory(client, peer);
 
       setJid(jid);
+      unreadStore(client)?.refresh();
 
       setReconnectInfo(null);
 
@@ -613,7 +732,7 @@ export default function Home() {
       if (clientRef.current !== client) return;
 
       const peer = getBareJid(retraction.from);
-      setInbox((previous) => updateInbox(previous, { kind: "remove", peer, id: retraction.targetId }));
+      unreadStore(client)?.record({ kind: "remove", peer, id: retraction.targetId });
       if (peer !== recipientRef.current) return;
 
       setRetractions((previous) => applyRetraction(previous, retraction));
@@ -838,6 +957,7 @@ export default function Home() {
   }
 
   function disconnect() {
+    resetInbox();
     clientRef.current?.disconnect();
     clientRef.current = null;
     setRecoverableMessages([]);
@@ -846,6 +966,8 @@ export default function Home() {
 
   useEffect(() => {
     return () => {
+      storeRef.current?.close();
+      storeRef.current = null;
       clientRef.current?.disconnect();
       clientRef.current = null;
       setRecoverableMessages([]);
@@ -1066,21 +1188,12 @@ export default function Home() {
       return false;
     }
 
-    if (document.visibilityState !== "visible") {
-      return false;
-    }
-
-    const pending = inbox.get(recipient)?.pending ?? [];
-
-    const unread = pending.some((ids) => ids.includes(messageId));
-
-    if (!unread) return false;
-
+    if (document.visibilityState !== "visible") return false;
+    if (!inbox.get(recipient)?.pending.some((ids) => ids.includes(messageId))) return false;
     const sent = client.markDisplayed(recipient, messageId);
 
     if (sent) {
       readThrough(recipient, messageId);
-
       console.log("Displayed marker sent:", messageId);
     }
 
@@ -1577,6 +1690,7 @@ export default function Home() {
         </div>
       )}
 
+      {temporaryInbox && <p role="status">Unread counts are temporary because browser storage is unavailable.</p>}
       {status === "online" && totalUnread > 0 && (
         <div aria-live="polite" className="flex flex-wrap items-center gap-2">
           Unread ({totalUnread})
