@@ -1920,6 +1920,9 @@ export default function Home() {
               setPresenceBook((previous) => answered(previous, peer));
             }
           }}
+          onDismiss={(peer) => {
+            setPresenceBook((previous) => answered(previous, peer));
+          }}
         />
       )}
       <RosterPanel

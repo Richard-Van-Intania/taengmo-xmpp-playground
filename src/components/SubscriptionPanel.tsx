@@ -8,8 +8,9 @@ interface Props {
   state: PresenceState;
   blocked: ReadonlySet<string>;
   send: (peer: string, action: SubscriptionAction) => void;
+  onDismiss: (peer: string) => void;
 }
-export default function SubscriptionPanel({ contacts, state, blocked, send }: Props) {
+export default function SubscriptionPanel({ contacts, state, blocked, send, onDismiss }: Props) {
   const [notice, setNotice] = useState("");
   const isBlocked = (peer: string) => blocked.has(peer) || blocked.has(peer.split("@")[1]);
   const requests = [...state.requests].filter((peer) => !isBlocked(peer) && !contacts.some((c) => c.jid === peer && shares(c)));
@@ -43,6 +44,9 @@ export default function SubscriptionPanel({ contacts, state, blocked, send }: Pr
               <span className="mr-auto break-all">{peer}</span>
               {action(peer, "subscribed", "Accept")}
               {action(peer, "unsubscribed", "Decline")}
+              <button type="button" onClick={() => onDismiss(peer)} className="cursor-pointer rounded-md border px-2 py-1 text-sm text-gray-500">
+                Dismiss
+              </button>
             </div>
           ))}
         </div>
