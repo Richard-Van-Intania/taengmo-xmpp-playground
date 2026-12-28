@@ -1,3 +1,4 @@
+import { MucSession } from "./muc";
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
 import { type Avatar, answerCapabilities, avatarEvent, capabilityVersion, fetchAvatar, publishAvatar } from "./avatar";
 import { acknowledgeBlockingPush, applyBlockingPush, type BlockingPush, blockUsers, getBlocklist, parseBlockingPush, unblockAllUsers, unblockUsers } from "./blocking";
@@ -141,6 +142,10 @@ export class XMPPClient {
 
   public onError?: (error: Error) => void;
 
+  public readonly muc = new MucSession(() => {
+    if (!this.socket || !this.iq || !this.isOnline) throw new Error("Offline");
+    return {socket: this.socket, iq: this.iq};
+  }, (peer) => this.isBlocked(peer));
   public onOnline?: (jid: string) => void;
 
   public onChatState?: (notification: ChatStateNotification) => void;
@@ -320,6 +325,7 @@ export class XMPPClient {
       if (!/^\s*<(?:[\w.-]+:)?presence(?=[\s/>])/.test(event.data)) return;
       const element = new DOMParser().parseFromString(event.data, "application/xml").documentElement;
       if (element.localName === "presence" && element.namespaceURI === "jabber:client") {
+        if (element.getElementsByTagNameNS(NS.MUC + "#user", "x").length) return;
         this.onSubscriptionPresence?.(element);
       }
     });
@@ -489,6 +495,7 @@ export class XMPPClient {
 
   private async processStanza(data: string, root: Element, socket: WebSocket, iq: IQManager): Promise<void> {
     if (iq.handleResponse(root)) return;
+    if (this.muc.handle(root)) return;
     if (this.capsVersion && answerCapabilities(socket, root, this.capsVersion)) return;
 
     // RFC 6121 — Roster push
@@ -959,6 +966,7 @@ export class XMPPClient {
 
     this.startAutoPing();
 
+    this.muc.resetRoom();
     this.onOnline?.(jid);
   }
 
@@ -1063,6 +1071,7 @@ export class XMPPClient {
   }
 
   public disconnect(): void {
+    this.muc.resetRoom();
     this.currentPresence = {};
     this.stopAutoPing();
 

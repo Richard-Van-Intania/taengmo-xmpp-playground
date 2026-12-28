@@ -1,6 +1,8 @@
 /** biome-ignore-all lint/correctness/useExhaustiveDependencies: <> */
 "use client";
 
+import GroupChat from "@/components/GroupChat";
+import type { MucSession } from "@/xmpp/muc";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Avatar, AvatarEditor, AvatarProvider } from "@/components/Avatar";
 import BlocklistPanel from "@/components/BlocklistPanel";
@@ -305,6 +307,7 @@ function openUnreadStore(account: string, publish: (inbox: Inbox, temporary: boo
 }
 
 export default function Home() {
+  const [muc, setMuc] = useState<MucSession | null>(null);
   const clientRef = useRef<XMPPClient | null>(null);
 
   const [status, setStatus] = useState<ConnectionStatus>("disconnected");
@@ -572,6 +575,7 @@ export default function Home() {
     });
 
     clientRef.current = client;
+    setMuc(client.muc);
     setPresenceBook(emptyPresence());
     client.onSubscriptionPresence = (element) => {
       const own = client.jid;
@@ -600,6 +604,7 @@ export default function Home() {
 
       if (status === "disconnected" || status === "error") {
         setJid(null);
+        setMuc(null);
 
         setCsiSupported(false);
 
@@ -1078,6 +1083,7 @@ export default function Home() {
 
         if (service.features.has(NS.MUC)) {
           console.log("MUC service:", service.jid);
+          if (clientRef.current === client) client.muc.setService(service.jid);
         }
 
         if (service.features.has(NS.PUBSUB)) {
@@ -1932,6 +1938,7 @@ export default function Home() {
           }}
         />
       )}
+      {muc && jid && status === "online" && <GroupChat key={`muc-${jid}`} session={muc} username={jid.split("@")[0]} />}
       <RosterPanel
         unreadCounts={unreadCounts}
         selectedJid={recipient}

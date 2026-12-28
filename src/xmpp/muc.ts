@@ -1,0 +1,210 @@
+import type { IQManager } from "./iq";
+import { NS } from "./namespaces";
+
+const USER = `${NS.MUC}#user`;
+function el(ns: string, name: string, attrs: Record<string, string> = {}, text?: string) {
+  const node = document.createElementNS(ns, name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function child(root: Element | undefined, ns: string, name: string) {
+  return root && Array.from(root.children).find((c) => c.namespaceURI === ns && c.localName === name);
+}
+type Member = { nick: string; role: string; affiliation: string };
+type Line = { key: string; nick: string; body: string; time: number };
+type Invitation = { room: string; from: string; password: string };
+type State = { service: string; room: string; nick: string; phase: "idle" | "joining" | "configuring" | "joined" | "leaving"; members: Member[]; lines: Line[]; subject: string; error: string; invites: Invitation[] };
+export class MucSession {
+  private state: State = { service: "", room: "", nick: "", phase: "idle", members: [], lines: [], subject: "", error: "", invites: [] };
+  private listeners = new Set<() => void>();
+  private timer?: ReturnType<typeof setTimeout>;
+  private generation = 0;
+  constructor(
+    private transport: () => { socket: WebSocket; iq: IQManager },
+    private blocked: (jid: string) => boolean,
+  ) {}
+  snapshot = () => this.state;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  private update(patch: Partial<State>) {
+    this.state = { ...this.state, ...patch };
+    for (const listener of this.listeners) listener();
+  }
+  private earlyInvites: Invitation[] = [];
+  private receiveInvite(invite: Invitation) {
+    if (!this.state.service) {
+      this.earlyInvites = [...this.earlyInvites, invite].slice(-20);
+      return;
+    }
+    if (invite.room.endsWith(`@${this.state.service}`) && !this.blocked(invite.from.split("/")[0])) {
+      this.update({ invites: [...this.state.invites.filter((i) => i.room !== invite.room), invite].slice(-20) });
+    }
+  }
+  setService(service: string) {
+    if (!this.state.service) this.update({ service });
+    for (const invite of this.earlyInvites.splice(0)) this.receiveInvite(invite);
+  }
+  resetRoom(error = "") {
+    clearTimeout(this.timer);
+    this.generation++;
+    this.update({ phase: "idle", members: [], lines: [], subject: "", error });
+  }
+  private send(node: Element) {
+    const { socket } = this.transport();
+    if (socket.readyState !== WebSocket.OPEN) throw Error("Connection unavailable");
+    socket.send(new XMLSerializer().serializeToString(node));
+  }
+  join(name: string, nickname: string, password = "") {
+    const { service, phase } = this.state;
+    const nick = nickname.trim();
+    const normalized = name.trim().toLowerCase();
+    const local = normalized.split("@")[0];
+    const room = `${local}@${service}`;
+    if (!service || phase !== "idle" || !/^[-a-z0-9_.]+$/.test(local) || (normalized !== local && normalized !== room)) {
+      throw Error("Enter a room name on the discovered service");
+    }
+    if (!nick || nick.includes("/")) throw Error("Enter a nickname without slashes");
+    const p = el(NS.CLIENT, "presence", { to: `${room}/${nick}` });
+    const x = el(NS.MUC, "x");
+    if (password) x.appendChild(el(NS.MUC, "password", {}, password));
+    x.appendChild(el(NS.MUC, "history", { maxstanzas: "30" }));
+    p.appendChild(x);
+    this.send(p);
+    this.generation++;
+    this.update({ room, nick, phase: "joining", error: "", lines: [], members: [], subject: "" });
+    this.timer = setTimeout(() => {
+      this.cancel("Room join timed out");
+    }, 20000);
+  }
+  private cancel(reason: string) {
+    try {
+      this.send(el(NS.CLIENT, "presence", { to: `${this.state.room}/${this.state.nick}`, type: "unavailable" }));
+    } catch {
+      /* Transport already closed. */
+    }
+    this.resetRoom(reason);
+  }
+  leave() {
+    const { room, nick, phase } = this.state;
+    if (phase !== "joined") return;
+    this.send(el(NS.CLIENT, "presence", { to: `${room}/${nick}`, type: "unavailable" }));
+    this.update({ phase: "leaving" });
+    this.timer = setTimeout(() => this.resetRoom("Leave confirmation timed out"), 10000);
+  }
+  private joined() {
+    clearTimeout(this.timer);
+    this.update({ phase: "joined", invites: this.state.invites.filter((i) => i.room !== this.state.room) });
+  }
+  private async configure() {
+    const generation = this.generation;
+    this.update({ phase: "configuring" });
+    const query = el(`${NS.MUC}#owner`, "query");
+    query.appendChild(el(NS.DATA_FORMS, "x", { type: "submit" }));
+    try {
+      await this.transport().iq.request({ to: this.state.room, type: "set", payload: query });
+      if (generation === this.generation) this.joined();
+    } catch {
+      if (generation === this.generation) this.cancel("Could not configure the new room");
+    }
+  }
+  private currentRoom() {
+    if (this.state.phase !== "joined") throw Error("Join a room first");
+    return this.state.room;
+  }
+  post(text: string) {
+    if (!text.trim()) return;
+    const id = crypto.randomUUID();
+    const msg = el(NS.CLIENT, "message", { type: "groupchat", to: this.currentRoom(), id });
+    msg.appendChild(el(NS.CLIENT, "body", {}, text));
+    msg.appendChild(el(NS.SID, "origin-id", { id }));
+    this.send(msg);
+  }
+  invite(peer: string) {
+    if (!/^[^@/\s]+@[^@/\s]+$/.test(peer) || this.blocked(peer)) throw Error("Enter an unblocked contact JID");
+    this.invitation(this.currentRoom(), peer, "invite");
+  }
+  private invitation(room: string, to: string, action: "invite" | "decline") {
+    const msg = el(NS.CLIENT, "message", { to: room });
+    const x = el(USER, "x");
+    x.appendChild(el(USER, action, { to }));
+    msg.appendChild(x);
+    this.send(msg);
+  }
+  decline(invite: Invitation) {
+    this.invitation(invite.room, invite.from, "decline");
+    this.update({ invites: this.state.invites.filter((i) => i !== invite) });
+  }
+  async changeRole(nick: string, role: "moderator" | "participant" | "visitor" | "none") {
+    const to = this.currentRoom();
+    const query = el(`${NS.MUC}#admin`, "query");
+    query.appendChild(el(`${NS.MUC}#admin`, "item", { nick, role }));
+    await this.transport().iq.request({ type: "set", to, payload: query });
+  }
+  handle(root: Element): boolean {
+    const from = root.getAttribute("from") ?? "";
+    const room = from.split("/")[0],
+      nick = from.slice(room.length + 1);
+    const type = root.getAttribute("type");
+    const presence = root.localName === "presence";
+    if (root.namespaceURI !== NS.CLIENT || (!presence && root.localName !== "message")) return false;
+    const x = child(root, USER, "x");
+    const invite = child(x, USER, "invite")?.getAttribute("from");
+    const s = this.state;
+    if (!presence && invite && !nick && type !== "error") {
+      this.receiveInvite({ room, from: invite, password: child(x, USER, "password")?.textContent ?? "" });
+      return true;
+    }
+    if (!room || room !== s.room || s.phase === "idle") return type === "groupchat" || !!x;
+    if (type === "error") {
+      const error = child(root, NS.CLIENT, "error");
+      const reason = Array.from(error?.children ?? []).find((c) => c.localName !== "text")?.localName ?? "Room request failed";
+      if (presence && s.phase === "joining") this.resetRoom(reason);
+      else this.update({ error: reason });
+      return true;
+    }
+    if (presence) {
+      if (!x || !nick) return true;
+      const codes = new Set(
+        Array.from(x.children)
+          .filter((c) => c.namespaceURI === USER && c.localName === "status")
+          .map((c) => c.getAttribute("code")),
+      );
+      const self = codes.has("110");
+      const item = child(x, USER, "item");
+      const members = s.members.filter((m) => m.nick !== nick);
+      if (type === "unavailable") {
+        const renamed = codes.has("303") && item?.getAttribute("nick");
+        if ((self || nick === s.nick) && !renamed) {
+          this.resetRoom(codes.has("307") ? "You were kicked from the room" : codes.has("301") ? "You were banned from the room" : "");
+        } else this.update({ members, nick: self && renamed ? renamed : s.nick });
+      } else if (!type && item) {
+        members.push({ nick, role: item.getAttribute("role") ?? "", affiliation: item.getAttribute("affiliation") ?? "" });
+        this.update({ members, nick: self ? nick : s.nick });
+        if (self && s.phase === "joining") {
+          if (codes.has("201")) void this.configure();
+          else this.joined();
+        }
+      }
+      return true;
+    }
+    if (child(x, USER, "decline")) this.update({ error: "Invitation declined" });
+    if (type !== "groupchat") return true;
+    const subject = child(root, NS.CLIENT, "subject");
+    if (subject) this.update({ subject: subject.textContent ?? "" });
+    const body = child(root, NS.CLIENT, "body")?.textContent;
+    if (body) {
+      const stamp = child(root, NS.DELAY, "delay")?.getAttribute("stamp");
+      const sid = Array.from(root.children)
+        .find((c) => c.namespaceURI === NS.SID && c.localName === "stanza-id" && c.getAttribute("by") === room)
+        ?.getAttribute("id");
+      const key = sid ? `room:${sid}` : JSON.stringify([nick, root.getAttribute("id") || crypto.randomUUID()]);
+      if (!s.lines.some((l) => l.key === key)) this.update({ lines: [...s.lines, { key, nick, body, time: Date.parse(stamp ?? "") || Date.now() }].slice(-300) });
+    }
+    return true;
+  }
+}
