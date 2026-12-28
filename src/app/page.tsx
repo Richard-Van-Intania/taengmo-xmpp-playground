@@ -1850,8 +1850,8 @@ export default function Home() {
         </div>
       )}
 
-      {jid && status === "online" && <AvatarEditor key={getBareJid(jid)} account={getBareJid(jid)} clientRef={clientRef} />}
-      {jid && <PersonalPresence key={getBareJid(jid)} clientRef={clientRef} online={status === "online"} />}
+      {jid && status === "online" && <AvatarEditor key={`avatar-${getBareJid(jid)}`} account={getBareJid(jid)} clientRef={clientRef} />}
+      {jid && <PersonalPresence key={`presence-${getBareJid(jid)}`} clientRef={clientRef} online={status === "online"} />}
 
       {status === "resuming" && (
         <div className="rounded-lg border border-blue-300 bg-blue-50 px-4 py-3 text-sm text-blue-800">
