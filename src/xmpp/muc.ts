@@ -1,9 +1,13 @@
 import { Bookmarks } from "./bookmarks";
+import { appendCorrection } from "./correction";
 import { discoverInfo, discoverItems } from "./discovery";
 import type { IQManager } from "./iq";
 import { NS } from "./namespaces";
+import { toggleEmoji } from "./reactions";
+import { appendReply, createReplyFallback } from "./reply";
 import { type Changes, destroyQuery, ownerQuery, parseRoomSettings, type RoomSettings } from "./room-config";
-import { mergeRoomLines, type RoomLine, RoomPage, roomLine } from "./room-history";
+import { actor, mentions, mergeRoomLines, OCCUPANT, projectRoom, type RoomLine, RoomPage, roomLine } from "./room-history";
+import { type UploadOptions, uploadFile } from "./upload";
 
 const USER = `${NS.MUC}#user`;
 function el(ns: string, name: string, attrs: Record<string, string> = {}, text?: string) {
@@ -15,8 +19,8 @@ function el(ns: string, name: string, attrs: Record<string, string> = {}, text?:
 function child(root: Element | undefined, ns: string, name: string) {
   return root && Array.from(root.children).find((c) => c.namespaceURI === ns && c.localName === name);
 }
-type Member = { nick: string; role: string; affiliation: string };
-const emptyHistory = { loading: false, cursor: null as string | null, historyError: "", unread: 0, loaded: false };
+type Member = { visit: string; occupant?: string; nick: string; role: string; affiliation: string };
+const emptyHistory = { occupants: false, publicJids: false, mentionCount: 0, loading: false, cursor: null as string | null, historyError: "", unread: 0, loaded: false };
 type Invitation = { room: string; from: string; password: string };
 type State = typeof emptyHistory & {
   service: string;
@@ -62,6 +66,62 @@ export class MucSession {
       this.update({ invites: [...this.state.invites.filter((i) => i.room !== invite.room), invite].slice(-20) });
     }
   }
+  private events: RoomLine[] = [];
+  private pending = new Map<string, boolean>();
+  onMention?: (from: string) => void;
+  private self() {
+    const me = this.state.members.find((m) => m.nick === this.state.nick);
+    return actor(me ?? { nick: this.state.nick }, this.state);
+  }
+  mine(line: RoomLine) {
+    const me = this.state.members.find((m) => m.nick === this.state.nick);
+    if (!me || !line.nick) return false;
+    if (this.state.occupants && line.occupant && me.occupant) return line.occupant === me.occupant;
+    return line.nick === me.nick && line.visit === me.visit;
+  }
+  canRetract(line: RoomLine) {
+    return !!line.archiveId && this.mine(line) && ((this.state.occupants && !!line.occupant) || this.state.publicJids);
+  }
+  myVotes(line: RoomLine) {
+    return line.votes?.get(this.self()) ?? [];
+  }
+  async checkIdentity() {
+    const generation = this.generation;
+    try {
+      const { features } = await discoverInfo(this.transport().iq, this.currentRoom());
+      if (generation !== this.generation) return;
+      const identity = { occupants: features.has(OCCUPANT), publicJids: features.has("muc_nonanonymous") };
+      this.update(identity);
+      this.ingest([]);
+    } catch {
+      /* Remain conservative when the room does not advertise occupant IDs. */
+    }
+  }
+  private ingest(events: RoomLine[], live = false) {
+    const s = this.state;
+    const merged = mergeRoomLines(this.events, events);
+    const fresh = live && merged.length > this.events.length;
+    this.events = merged;
+    const lines = projectRoom(merged, s);
+    const line = events[0];
+    let unread = s.unread;
+    let mentionCount = s.mentionCount;
+    let notify = false;
+    if (fresh && !line.delayed && line.nick && line.nick !== s.nick && !line.reaction && !line.retract && !line.replace && !line.removed) {
+      notify = mentions(line.body, s.nick);
+      this.pending.set(line.key, notify);
+      unread++;
+      if (notify) mentionCount++;
+    }
+    for (const entry of lines)
+      if (entry.removed && this.pending.has(entry.key)) {
+        if (this.pending.get(entry.key)) mentionCount--;
+        this.pending.delete(entry.key);
+        unread--;
+      }
+    this.update({ lines, unread, mentionCount });
+    if (notify) this.onMention?.(line.nick);
+  }
   draft = "";
   restoreUnread(count: number) {
     if (count > 0) this.update({ unread: count });
@@ -70,7 +130,8 @@ export class MucSession {
   onAutojoin?: (items: { room: string; nick: string }[]) => void;
   private page?: RoomPage;
   read() {
-    if (this.state.unread) this.update({ unread: 0 });
+    this.pending.clear();
+    if (this.state.unread) this.update({ unread: 0, mentionCount: 0 });
   }
   async history(older = false) {
     const { room, phase, cursor } = this.state;
@@ -82,7 +143,8 @@ export class MucSession {
       const result = await page.query(this.transport().iq, older && cursor ? cursor : "");
       if (this.page !== page) return;
       this.page = undefined;
-      this.update({ lines: mergeRoomLines(this.state.lines, result.lines), cursor: result.cursor, loading: false, loaded: true });
+      this.ingest(result.lines);
+      this.update({ cursor: result.cursor, loading: false, loaded: true });
     } catch (e) {
       if (this.page !== page) return;
       this.page = undefined;
@@ -187,6 +249,8 @@ export class MucSession {
   }
 
   resetRoom(error = "") {
+    this.events = [];
+    this.pending.clear();
     this.page = undefined;
     this.pendingAutojoin = "";
     this.autoAttempt = 0;
@@ -312,12 +376,68 @@ export class MucSession {
     await this.transport().iq.request({ to: room, type: "set", payload: destroyQuery(reason) });
     if (generation === this.generation) this.resetRoom("Room destroyed");
   }
-  post(text: string) {
-    if (!text.trim()) return;
+  private message() {
+    const room = this.currentRoom();
+    if (this.state.members.find((m) => m.nick === this.state.nick)?.role === "visitor") throw Error("You don’t have voice in this room");
     const id = crypto.randomUUID();
-    const msg = el(NS.CLIENT, "message", { type: "groupchat", to: this.currentRoom(), id });
-    msg.appendChild(el(NS.CLIENT, "body", {}, text));
+    const msg = el(NS.CLIENT, "message", { type: "groupchat", to: room, id });
     msg.appendChild(el(NS.SID, "origin-id", { id }));
+    return msg;
+  }
+  private original(key: string) {
+    const target = this.state.lines.find((l) => l.key === key);
+    if (!target || target.removed) throw Error("Message no longer available");
+    return target;
+  }
+  post(text: string, action?: { kind: "reply" | "edit"; key: string }) {
+    if (!text.trim()) return;
+    const msg = this.message();
+    let prefix = "";
+    if (action) {
+      const line = this.original(action.key);
+      if (action.kind === "edit") {
+        if (!this.mine(line) || !line.senderId || line.url || line.nick !== this.state.nick) throw Error("Cannot edit this message");
+        appendCorrection(msg, line.senderId);
+      } else {
+        if (!line.archiveId) throw Error("Missing room message ID");
+        const target = { id: line.archiveId, to: `${this.state.room}/${line.nick}`, body: line.body };
+        prefix = createReplyFallback(target);
+        appendReply(msg, target, prefix);
+      }
+    }
+    msg.appendChild(el(NS.CLIENT, "body", {}, prefix + text));
+    this.send(msg);
+  }
+  react(key: string, emoji: string) {
+    const line = this.original(key);
+    if (!line.archiveId) throw Error("Missing room message ID");
+    const msg = this.message();
+    const reactions = el(NS.REACTIONS, "reactions", { id: line.archiveId });
+    for (const value of toggleEmoji(this.myVotes(line), emoji)) reactions.appendChild(el(NS.REACTIONS, "reaction", {}, value));
+    msg.appendChild(reactions);
+    msg.appendChild(el(NS.HINTS, "store"));
+    this.send(msg);
+  }
+  retract(key: string) {
+    const line = this.original(key);
+    if (!line.archiveId || !this.canRetract(line)) throw Error("Cannot verify message ownership");
+    const msg = this.message();
+    msg.appendChild(el(NS.RETRACT, "retract", { id: line.archiveId }));
+    msg.appendChild(el(NS.FALLBACK, "fallback", { for: NS.RETRACT }));
+    msg.appendChild(el(NS.CLIENT, "body", {}, "A previous message was retracted."));
+    msg.appendChild(el(NS.HINTS, "store"));
+    this.send(msg);
+  }
+  async shareFile(options: UploadOptions) {
+    const room = this.currentRoom(),
+      generation = this.generation;
+    const { url } = await uploadFile(this.transport().iq, options);
+    if (options.signal?.aborted || this.generation !== generation || room !== this.currentRoom()) throw Error("Room changed during upload");
+    const msg = this.message();
+    msg.appendChild(el(NS.CLIENT, "body", {}, url));
+    const x = el(NS.OOB, "x");
+    x.appendChild(el(NS.OOB, "url", {}, url));
+    msg.appendChild(x);
     this.send(msg);
   }
   invite(peer: string) {
@@ -399,7 +519,9 @@ export class MucSession {
           this.resetRoom(child(x, USER, "destroy") ? "Room destroyed" : codes.has("322") ? "Membership required" : codes.has("307") ? "You were kicked from the room" : codes.has("301") ? "You were banned from the room" : "");
         } else this.update({ members, nick: self && renamed ? renamed : s.nick });
       } else if (!type && item) {
-        members.push({ nick, role: item.getAttribute("role") ?? "", affiliation: item.getAttribute("affiliation") ?? "" });
+        const previous = s.members.find((m) => m.nick === nick);
+        const occupant = child(root, OCCUPANT, "occupant-id")?.getAttribute("id") || previous?.occupant;
+        members.push({ nick, occupant, visit: previous?.visit ?? crypto.randomUUID(), role: item.getAttribute("role") ?? "", affiliation: item.getAttribute("affiliation") ?? "" });
         this.update({ members, nick: self ? nick : s.nick });
         if (self && s.phase === "joining") {
           if (this.existingOnly) console.info("MUC bookmark join", "Self presence", room, Array.from(codes));
@@ -419,9 +541,8 @@ export class MucSession {
     if (subject) this.update({ subject: subject.textContent ?? "" });
     const line = roomLine(root, room);
     if (line) {
-      const lines = mergeRoomLines(s.lines, [line]);
-      const unread = s.unread + Number(lines.length > s.lines.length && !line.delayed && !!nick && nick !== s.nick);
-      this.update({ lines, unread });
+      if (!line.delayed) line.visit = s.members.find((m) => m.nick === nick)?.visit;
+      this.ingest([line], true);
     }
     return true;
   }

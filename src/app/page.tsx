@@ -1938,7 +1938,7 @@ export default function Home() {
           }}
         />
       )}
-      {muc && jid && status === "online" && <GroupChat key={`muc-${jid}`} session={muc} username={jid.split("@")[0]} />}
+      {muc && jid && status === "online" && <GroupChat service={uploadService} key={`muc-${jid}`} session={muc} username={jid.split("@")[0]} />}
       <RosterPanel
         unreadCounts={unreadCounts}
         selectedJid={recipient}

@@ -1,7 +1,31 @@
+import { parseCorrection } from "./correction";
 import type { IQManager } from "./iq";
 import { NS } from "./namespaces";
+import { type MessageReaction, parseReactions } from "./reactions";
+import { type MessageReply, parseReply } from "./reply";
+import { parseRetraction, parseRetractionTombstone } from "./retraction";
+import { isTrustedUploadUrl } from "./upload";
 
-export type RoomLine = { key: string; nick: string; body: string; time: number; archiveId?: string; senderId?: string; delayed: boolean };
+export const OCCUPANT = "urn:xmpp:occupant-id:0";
+export type RoomLine = {
+  occupant?: string;
+  visit?: string;
+  reply?: MessageReply | null;
+  url?: string;
+  reaction?: MessageReaction | null;
+  replace?: string | null;
+  retract?: string | null;
+  removed?: boolean;
+  edited?: boolean;
+  votes?: Map<string, string[]>;
+  key: string;
+  nick: string;
+  body: string;
+  time: number;
+  archiveId?: string;
+  senderId?: string;
+  delayed: boolean;
+};
 export function child(root: Element | undefined, ns: string, name: string) {
   return root && Array.from(root.children).find((c) => c.namespaceURI === ns && c.localName === name);
 }
@@ -9,8 +33,15 @@ export function roomLine(root: Element, room: string, archiveId?: string, stamp?
   const from = root.getAttribute("from") ?? "";
   if (root.getAttribute("type") !== "groupchat" || from.split("/")[0] !== room) return null;
   const nick = from.slice(room.length + 1);
-  const body = child(root, NS.CLIENT, "body")?.textContent;
-  if (!body) return null;
+  const { body, reply } = parseReply(root, child(root, NS.CLIENT, "body")?.textContent ?? null);
+  const retract = parseRetraction(root);
+  const removed = !!parseRetractionTombstone(root);
+  const reaction = parseReactions(root);
+  const replace = parseCorrection(root);
+  const link = child(child(root, NS.OOB, "x"), NS.OOB, "url")?.textContent;
+  const url = link && isTrustedUploadUrl(link) ? link : undefined;
+  if (!body && !url && !removed && !reaction && !retract) return null;
+  const occupant = child(root, OCCUPANT, "occupant-id")?.getAttribute("id") || undefined;
   const delay = stamp ?? child(root, NS.DELAY, "delay")?.getAttribute("stamp");
   const time = Date.parse(delay ?? "");
   if (archiveId && !Number.isFinite(time)) return null;
@@ -19,7 +50,22 @@ export function roomLine(root: Element, room: string, archiveId?: string, stamp?
     ?.getAttribute("id");
   const id = archiveId || sid || undefined;
   const senderId = root.getAttribute("id") || child(root, NS.SID, "origin-id")?.getAttribute("id") || undefined;
-  return { key: id ? `room:${id}` : JSON.stringify([nick, senderId || crypto.randomUUID()]), archiveId: id, senderId, nick, body, time: Number.isFinite(time) ? time : Date.now(), delayed: !!delay };
+  return {
+    key: id ? `room:${id}` : JSON.stringify([nick, senderId || crypto.randomUUID()]),
+    archiveId: id,
+    senderId,
+    nick,
+    body: removed || retract ? "" : (body ?? ""),
+    reply,
+    replace,
+    reaction,
+    retract,
+    url,
+    removed,
+    occupant,
+    time: Number.isFinite(time) ? time : Date.now(),
+    delayed: !!delay,
+  };
 }
 
 // A live echo can arrive while its archive page is in flight.
@@ -29,16 +75,85 @@ export function mergeRoomLines(previous: RoomLine[], incoming: RoomLine[]) {
     const index = next.findIndex((old) => {
       if (old.archiveId && line.archiveId) return old.archiveId === line.archiveId;
       if (old.nick !== line.nick) return false;
+      if (old.visit && line.visit && old.visit !== line.visit) return false;
+      if (old.occupant && line.occupant && old.occupant !== line.occupant) return false;
       if (old.senderId && line.senderId) return old.senderId === line.senderId;
+      if (old.reaction || line.reaction || old.replace || line.replace || old.retract || line.retract) return false;
       return old.delayed && line.delayed && old.body === line.body && old.time === line.time;
     });
     if (index === -1) next.push(line);
     else if (line.archiveId || line.delayed) {
       const old = next[index];
-      next[index] = { ...old, archiveId: line.archiveId ?? old.archiveId, senderId: line.senderId ?? old.senderId, time: line.delayed ? line.time : old.time };
+      next[index] = {
+        ...old,
+        removed: old.removed || line.removed,
+        occupant: old.occupant ?? line.occupant,
+        visit: old.visit ?? line.visit,
+        archiveId: line.archiveId ?? old.archiveId,
+        senderId: line.senderId ?? old.senderId,
+        time: line.delayed ? line.time : old.time,
+      };
     }
   }
   return next.sort((a, b) => a.time - b.time);
+}
+
+export type RoomIdentity = { occupants: boolean; publicJids: boolean };
+export function actor(line: Pick<RoomLine, "nick" | "occupant" | "visit">, identity: RoomIdentity) {
+  if (identity.occupants && line.occupant) return `id:${line.occupant}`;
+  return line.visit ? `visit:${line.visit}` : `nick:${line.nick}`;
+}
+export function sameAuthor(a: RoomLine, b: RoomLine, identity: RoomIdentity, retract = false) {
+  if (!a.nick || !b.nick) return false;
+  if (identity.occupants && a.occupant && b.occupant) return a.occupant === b.occupant && (retract || a.nick === b.nick);
+  if (retract && !identity.publicJids) return false;
+  return a.nick === b.nick && !!a.visit && a.visit === b.visit;
+}
+// Keep control stanzas until older pages arrive, then replay against the original IDs.
+export function projectRoom(events: RoomLine[], identity: RoomIdentity) {
+  const lines: RoomLine[] = [];
+  const byRoom = new Map<string, RoomLine>();
+  const bySender = new Map<string, RoomLine>();
+  const senderKey = (nick: string, id: string) => JSON.stringify([nick, id]);
+  for (const e of events) {
+    if (e.retract || e.replace || e.reaction) continue;
+    const line = { ...e };
+    lines.push(line);
+    if (e.archiveId) byRoom.set(e.archiveId, line);
+    if (e.senderId) bySender.set(senderKey(e.nick, e.senderId), line);
+  }
+  for (const e of events) {
+    if (!e.nick) continue;
+    if (e.retract) {
+      const target = byRoom.get(e.retract);
+      if (target && sameAuthor(target, e, identity, true)) target.removed = true;
+    } else if (e.reaction) {
+      const target = byRoom.get(e.reaction.messageId);
+      if (!target || target.removed) continue;
+      target.votes ??= new Map();
+      target.votes.set(actor(e, identity), e.reaction.emojis);
+    } else if (e.replace) {
+      const target = bySender.get(senderKey(e.nick, e.replace));
+      if (!target || target.removed || !sameAuthor(target, e, identity) || !e.body) continue;
+      target.body = e.body;
+      target.edited = true;
+      target.url = undefined;
+      if (e.senderId) bySender.set(senderKey(e.nick, e.senderId), target);
+    }
+  }
+  for (const line of lines)
+    if (line.removed) {
+      line.body = "";
+      line.url = undefined;
+      line.reply = null;
+      line.votes = undefined;
+    }
+  return lines;
+}
+export function mentions(body: string, nick: string) {
+  if (!nick) return false;
+  const escaped = nick.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[\\s(])@${escaped}(?=$|[\\s.,!?:;)])`, "iu").test(body);
 }
 
 export class RoomPage {

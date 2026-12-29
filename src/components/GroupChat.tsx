@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MucSession } from "@/xmpp/muc";
 import type { Rooms } from "@/xmpp/rooms";
+import type { UploadService } from "@/xmpp/upload";
 import RoomBookmarks from "./RoomBookmarks";
 import RoomBrowser from "./RoomBrowser";
+import { type Action, MentionAlerts, RoomComposer, RoomMessage } from "./RoomMessages";
 import RoomSettingsPanel from "./RoomSettingsPanel";
 
 const input = "min-w-0 flex-1 rounded border px-3 py-2";
 const button = "cursor-pointer rounded border px-3 py-2 disabled:opacity-50";
-export default function GroupChat({ session: manager, username }: { session: Rooms; username: string }) {
+export default function GroupChat({ session: manager, username, service }: { service: UploadService | null; session: Rooms; username: string }) {
   const { active, rooms } = useSyncExternalStore(manager.subscribe, manager.snapshot, manager.snapshot);
   const session = rooms.find((r) => r.snapshot().room === active) ?? manager.lobby;
   const total = rooms.reduce((sum, r) => sum + r.snapshot().unread, 0);
@@ -16,10 +18,11 @@ export default function GroupChat({ session: manager, username }: { session: Roo
       <h2 className="text-xl font-semibold">Group chat {total > 0 && <span> · {total} unread</span>}</h2>
       <nav aria-label="Group rooms" className="flex flex-wrap gap-2">
         {rooms.map((r) => {
-          const { room, unread, phase } = r.snapshot();
+          const { room, unread, phase, mentionCount } = r.snapshot();
           return (
             <button type="button" key={room} aria-pressed={room === active} onClick={() => manager.select(room)} className={button + (room === active ? " bg-blue-700 text-white" : "")}>
               {room.split("@")[0]} {phase !== "joined" && (phase === "idle" ? "(check room)" : phase)}
+              {mentionCount > 0 && <span className="rounded bg-amber-300 px-1 text-black">@ {mentionCount}</span>}
               {unread > 0 && <span className="ml-2 rounded-full bg-red-600 px-2 text-white">{unread}</span>}
             </button>
           );
@@ -28,16 +31,19 @@ export default function GroupChat({ session: manager, username }: { session: Roo
           + Join room
         </button>
       </nav>
-      <RoomView key={active} session={session} username={username} manager={manager} />
+      <MentionAlerts manager={manager} />
+      <RoomView service={service} key={active} session={session} username={username} manager={manager} />
     </section>
   );
 }
-function RoomView({ session, username, manager }: { session: MucSession; username: string; manager: Rooms }) {
+function RoomView({ session, username, manager, service }: { service: UploadService | null; session: MucSession; username: string; manager: Rooms }) {
   const lobby = useSyncExternalStore(manager.lobby.subscribe, manager.lobby.snapshot, manager.lobby.snapshot);
   const s = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
   const [name, setName] = useState(s.room.split("@")[0] || manager.selection);
   const [nick, setNick] = useState(s.nick || username);
   const [error, setError] = useState("");
+  const [action, setAction] = useState<Action | null>(null);
+  const references = new Map(s.lines.filter((l) => l.archiveId).map((l) => [l.archiveId, l]));
   const log = useRef<HTMLDivElement>(null);
   const last = s.lines.at(-1)?.key;
   const bottom = useRef<HTMLDivElement>(null);
@@ -271,40 +277,13 @@ function RoomView({ session, username, manager }: { session: MucSession; usernam
           >
             {!last && <p>No room messages yet.</p>}
             {s.lines.map((l) => (
-              <div data-line={l.key} key={l.key}>
-                <strong>{l.nick || "Room"}</strong> <small>{new Date(l.time).toLocaleString()}</small>
-                <p className="whitespace-pre-wrap break-words">{l.body}</p>
-              </div>
+              <RoomMessage key={l.key} line={l} session={session} quoted={l.reply ? references.get(l.reply.id) : undefined} start={setAction} run={run} />
             ))}
             <div ref={bottom} className="h-px" />
           </div>
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              void run(() => {
-                session.post(String(new FormData(form).get("body")));
-                session.draft = "";
-                form.reset();
-              });
-            }}
-          >
-            <input
-              className={input}
-              name="body"
-              defaultValue={session.draft}
-              onChange={(e) => {
-                session.draft = e.target.value;
-              }}
-              required
-              aria-label="Room message"
-              placeholder={`Message ${s.room}`}
-            />
-            <button type="submit" className={button} disabled={me?.role === "visitor"}>
-              Send to room
-            </button>
-          </form>
+          <RoomComposer key={action ? action.kind + action.key : "write"} action={action} cancel={() => setAction(null)} service={service} session={session} run={run} />
+          {s.lines.some((l) => !l.removed && !l.archiveId) && <small className="block">Replies and reactions need a room-assigned message ID.</small>}
+          {!s.occupants && !s.publicJids && <small className="block">Unsend requires verified occupant identities in this room.</small>}
         </>
       )}
     </div>

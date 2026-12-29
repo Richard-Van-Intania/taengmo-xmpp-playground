@@ -4,6 +4,7 @@ import { NS } from "./namespaces";
 
 type Transport = () => { socket: WebSocket; iq: IQManager };
 export class Rooms {
+  notify = false;
   readonly lobby: MucSession;
   private sessions = new Map<string, MucSession>();
   private active = "";
@@ -59,6 +60,20 @@ export class Rooms {
     const session = new MucSession(this.transport, this.blocked);
     session.setService(service);
     session.retryStore = this.bookmarks;
+    session.onMention = (from) => {
+      if (!this.notify || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+      if (this.active === room && document.visibilityState === "visible" && document.hasFocus()) return;
+      try {
+        const n = new Notification("Room mention", { body: `${from} mentioned you in ${room}`, tag: `mention-${room}` });
+        n.onclick = () => {
+          window.focus();
+          if (this.sessions.get(room) === session) this.select(room);
+          n.close();
+        };
+      } catch {
+        /* The in-app badge remains available. */
+      }
+    };
     if (background) session.attemptAutojoin(room, nick, 1);
     else session.join(room, nick, password, existingOnly);
     this.sessions.set(room, session);
@@ -75,6 +90,7 @@ export class Rooms {
       }
       if (next === "joined" && previous !== "joined") {
         this.lobby.dismissInvite(room);
+        void session.checkIdentity();
         void session.history();
       }
       this.publish();
