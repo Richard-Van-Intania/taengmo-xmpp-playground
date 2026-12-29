@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MucSession } from "@/xmpp/muc";
+import RoomBrowser from "./RoomBrowser";
 
 const input = "min-w-0 flex-1 rounded border px-3 py-2";
 const button = "cursor-pointer rounded border px-3 py-2 disabled:opacity-50";
@@ -32,6 +33,7 @@ export default function GroupChat({ session, username }: { session: MucSession; 
           {error || s.error}
         </p>
       )}
+      {s.service && <RoomBrowser session={session} current={s.phase === "idle" ? null : s.room} select={setName} />}
       {s.invites.map((i) => (
         <div key={i.room} className="flex flex-wrap items-center gap-2">
           {i.from} invited you to {i.room}
@@ -66,7 +68,7 @@ export default function GroupChat({ session, username }: { session: MucSession; 
           <div className="flex flex-wrap gap-2">
             <input className={input} aria-label="Room name" placeholder="Room name" required value={name} onChange={(e) => setName(e.target.value)} />
             <input className={input} aria-label="Room nickname" placeholder="Nickname" required value={nick} onChange={(e) => setNick(e.target.value)} />
-            <input className={input} name="password" aria-label="Existing room password" type="password" placeholder="Password if required" autoComplete="off" />
+            <input className={input} key={name} name="password" aria-label="Existing room password" type="password" placeholder="Password if required" autoComplete="off" />
             <button className={button} disabled={!s.service} type="submit">
               Join or create
             </button>

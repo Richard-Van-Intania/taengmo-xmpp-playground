@@ -1,3 +1,4 @@
+import { discoverInfo, discoverItems } from "./discovery";
 import type { IQManager } from "./iq";
 import { NS } from "./namespaces";
 
@@ -49,6 +50,46 @@ export class MucSession {
     if (!this.state.service) this.update({ service });
     for (const invite of this.earlyInvites.splice(0)) this.receiveInvite(invite);
   }
+  private isRoom(jid: string) {
+    const [local, domain, extra] = jid.split("@");
+    return !!this.state.service && !!local && !/[\s/]/.test(local) && domain === this.state.service && extra === undefined;
+  }
+
+  async listRooms() {
+    if (!this.state.service) throw new Error("Room service unavailable");
+    const items = await discoverItems(this.transport().iq, this.state.service);
+    const rooms = new Map<string, string>();
+    for (const { jid, node, name } of items) {
+      if (node === null && this.isRoom(jid) && !rooms.has(jid)) rooms.set(jid, name || jid.split("@")[0]);
+    }
+    return Array.from(rooms, ([jid, name]) => ({ jid, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async inspectRoom(jid: string) {
+    if (!this.isRoom(jid)) throw new Error("Unknown room service");
+    const info = await discoverInfo(this.transport().iq, jid);
+    const labels = {
+      muc_public: "Public",
+      muc_hidden: "Hidden",
+      muc_open: "Open",
+      muc_membersonly: "Members only",
+      muc_passwordprotected: "Password required",
+      muc_moderated: "Moderated",
+      muc_unmoderated: "Unmoderated",
+      muc_persistent: "Persistent",
+      muc_temporary: "Temporary",
+      muc_nonanonymous: "Non-anonymous",
+      muc_semianonymous: "Semi-anonymous",
+    };
+    return {
+      name: info.identities.find((i) => i.category === "conference")?.name,
+      ...info.roomInfo,
+      labels: Object.entries(labels)
+        .filter(([key]) => info.features.has(key))
+        .map(([, label]) => label),
+    };
+  }
+
   resetRoom(error = "") {
     clearTimeout(this.timer);
     this.generation++;
@@ -65,7 +106,7 @@ export class MucSession {
     const normalized = name.trim().toLowerCase();
     const local = normalized.split("@")[0];
     const room = `${local}@${service}`;
-    if (!service || phase !== "idle" || !/^[-a-z0-9_.]+$/.test(local) || (normalized !== local && normalized !== room)) {
+    if (!service || phase !== "idle" || !/^[-\p{L}\p{M}\p{N}_.]+$/u.test(local) || (normalized !== local && normalized !== room)) {
       throw Error("Enter a room name on the discovered service");
     }
     if (!nick || nick.includes("/")) throw Error("Enter a nickname without slashes");

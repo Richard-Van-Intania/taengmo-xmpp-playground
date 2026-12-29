@@ -17,36 +17,24 @@ export interface DiscoInfo {
   identities: DiscoIdentity[];
   features: Set<string>;
   maxFileSize: number | null;
+  roomInfo?: { description: string | null; occupants: number | null };
 }
 
-function parseMaxFileSize(query: Element): number | null {
-  const forms = Array.from(query.getElementsByTagNameNS(NS.DATA_FORMS, "x"));
-
-  for (const form of forms) {
+function formValue(query: Element, formType: string, fieldName: string) {
+  for (const form of Array.from(query.getElementsByTagNameNS(NS.DATA_FORMS, "x"))) {
     const fields = Array.from(form.getElementsByTagNameNS(NS.DATA_FORMS, "field"));
-
-    function getField(name: string) {
-      const field = fields.find((element) => element.getAttribute("var") === name);
-
-      return field?.getElementsByTagNameNS(NS.DATA_FORMS, "value")[0]?.textContent;
+    function value(name: string) {
+      return fields.find((field) => field.getAttribute("var") === name)?.getElementsByTagNameNS(NS.DATA_FORMS, "value")[0]?.textContent;
     }
-
-    if (getField("FORM_TYPE") !== NS.UPLOAD) {
-      continue;
-    }
-
-    const value = getField("max-file-size");
-
-    if (!value) continue;
-
-    const size = Number(value);
-
-    if (Number.isSafeInteger(size) && size >= 0) {
-      return size;
-    }
+    if (value("FORM_TYPE") === formType) return value(fieldName) ?? null;
   }
-
   return null;
+}
+
+function nonnegative(value: string | null) {
+  if (!value?.trim()) return null;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 0 ? number : null;
 }
 
 export async function discoverInfo(iq: IQManager, to: string, node?: string): Promise<DiscoInfo> {
@@ -108,7 +96,11 @@ export async function discoverInfo(iq: IQManager, to: string, node?: string): Pr
   return {
     identities,
     features,
-    maxFileSize: parseMaxFileSize(result),
+    maxFileSize: nonnegative(formValue(result, NS.UPLOAD, "max-file-size")),
+    roomInfo: {
+      description: formValue(result, `${NS.MUC}#roominfo`, "muc#roominfo_description"),
+      occupants: nonnegative(formValue(result, `${NS.MUC}#roominfo`, "muc#roominfo_occupants")),
+    },
   };
 }
 
