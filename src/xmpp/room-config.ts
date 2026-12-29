@@ -4,6 +4,7 @@ const OWNER = `${NS.MUC}#owner`;
 const FORM = `${NS.MUC}#roomconfig`;
 const prefix = "muc#roomconfig_";
 const labels = {
+  mam: "Archive room messages",
   roomname: "Room name",
   roomdesc: "Description",
   persistentroom: "Keep room when empty",
@@ -50,7 +51,7 @@ export function parseRoomSettings(room: string, response: Element): RoomSettings
     if (!name.startsWith(prefix)) continue;
     const key = name.slice(prefix.length) as Key;
     if (!Object.hasOwn(labels, key)) continue;
-    const toggle = ["persistentroom", "publicroom", "moderatedroom", "membersonly", "passwordprotectedroom"].includes(key);
+    const toggle = ["mam", "persistentroom", "publicroom", "moderatedroom", "membersonly", "passwordprotectedroom"].includes(key);
     const raw = values[0] ?? "";
     const value = key === "roomsecret" ? "" : toggle ? (raw === "1" || raw === "true" ? "1" : "0") : raw;
     const options = children(field, "option").flatMap((o) => {

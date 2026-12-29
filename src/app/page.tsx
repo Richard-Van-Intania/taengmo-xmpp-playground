@@ -2,7 +2,7 @@
 "use client";
 
 import GroupChat from "@/components/GroupChat";
-import type { MucSession } from "@/xmpp/muc";
+import type { Rooms } from "@/xmpp/rooms";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Avatar, AvatarEditor, AvatarProvider } from "@/components/Avatar";
 import BlocklistPanel from "@/components/BlocklistPanel";
@@ -307,7 +307,7 @@ function openUnreadStore(account: string, publish: (inbox: Inbox, temporary: boo
 }
 
 export default function Home() {
-  const [muc, setMuc] = useState<MucSession | null>(null);
+  const [muc, setMuc] = useState<Rooms | null>(null);
   const clientRef = useRef<XMPPClient | null>(null);
 
   const [status, setStatus] = useState<ConnectionStatus>("disconnected");

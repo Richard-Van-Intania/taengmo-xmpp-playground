@@ -3,6 +3,7 @@ import { discoverInfo, discoverItems } from "./discovery";
 import type { IQManager } from "./iq";
 import { NS } from "./namespaces";
 import { type Changes, destroyQuery, ownerQuery, parseRoomSettings, type RoomSettings } from "./room-config";
+import { mergeRoomLines, type RoomLine, RoomPage, roomLine } from "./room-history";
 
 const USER = `${NS.MUC}#user`;
 function el(ns: string, name: string, attrs: Record<string, string> = {}, text?: string) {
@@ -15,11 +16,21 @@ function child(root: Element | undefined, ns: string, name: string) {
   return root && Array.from(root.children).find((c) => c.namespaceURI === ns && c.localName === name);
 }
 type Member = { nick: string; role: string; affiliation: string };
-type Line = { key: string; nick: string; body: string; time: number };
+const emptyHistory = { loading: false, cursor: null as string | null, historyError: "", unread: 0, loaded: false };
 type Invitation = { room: string; from: string; password: string };
-type State = { service: string; room: string; nick: string; phase: "idle" | "joining" | "confirming" | "configuring" | "joined" | "leaving"; members: Member[]; lines: Line[]; subject: string; error: string; invites: Invitation[] };
+type State = typeof emptyHistory & {
+  service: string;
+  room: string;
+  nick: string;
+  phase: "idle" | "joining" | "confirming" | "configuring" | "joined" | "leaving";
+  members: Member[];
+  lines: RoomLine[];
+  subject: string;
+  error: string;
+  invites: Invitation[];
+};
 export class MucSession {
-  private state: State = { service: "", room: "", nick: "", phase: "idle", members: [], lines: [], subject: "", error: "", invites: [] };
+  private state: State = { ...emptyHistory, service: "", room: "", nick: "", phase: "idle", members: [], lines: [], subject: "", error: "", invites: [] };
   private listeners = new Set<() => void>();
   private timer?: ReturnType<typeof setTimeout>;
   private generation = 0;
@@ -38,6 +49,9 @@ export class MucSession {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
+  dismissInvite(room: string) {
+    this.update({ invites: this.state.invites.filter((i) => i.room !== room) });
+  }
   private earlyInvites: Invitation[] = [];
   private receiveInvite(invite: Invitation) {
     if (!this.state.service) {
@@ -46,6 +60,33 @@ export class MucSession {
     }
     if (invite.room.endsWith(`@${this.state.service}`) && !this.blocked(invite.from.split("/")[0])) {
       this.update({ invites: [...this.state.invites.filter((i) => i.room !== invite.room), invite].slice(-20) });
+    }
+  }
+  draft = "";
+  restoreUnread(count: number) {
+    if (count > 0) this.update({ unread: count });
+  }
+  retryStore?: Bookmarks;
+  onAutojoin?: (items: { room: string; nick: string }[]) => void;
+  private page?: RoomPage;
+  read() {
+    if (this.state.unread) this.update({ unread: 0 });
+  }
+  async history(older = false) {
+    const { room, phase, cursor } = this.state;
+    if (phase !== "joined" || this.page || (older && !cursor)) return;
+    const page = new RoomPage(room);
+    this.page = page;
+    this.update({ loading: true, historyError: "" });
+    try {
+      const result = await page.query(this.transport().iq, older && cursor ? cursor : "");
+      if (this.page !== page) return;
+      this.page = undefined;
+      this.update({ lines: mergeRoomLines(this.state.lines, result.lines), cursor: result.cursor, loading: false, loaded: true });
+    } catch (e) {
+      if (this.page !== page) return;
+      this.page = undefined;
+      this.update({ loading: false, historyError: e instanceof Error ? e.message : "Archive unavailable" });
     }
   }
   private pendingAutojoin = "";
@@ -84,16 +125,20 @@ export class MucSession {
       console.info("MUC autojoin", "Skipped", { service: this.state.service, phase: this.state.phase, count: items.length });
       return;
     }
+    if (this.onAutojoin) {
+      this.onAutojoin(items.filter((i) => i.autojoin && this.isRoom(i.room)).map((i) => ({ room: i.room, nick: i.nick || fallback })));
+      return;
+    }
     this.attemptAutojoin(b.room, b.nick || fallback, 1);
   }
-  private attemptAutojoin(room: string, nick: string, attempt: number) {
+  attemptAutojoin(room: string, nick: string, attempt: number) {
     try {
       this.join(room, nick, "", true);
       this.autoAttempt = attempt;
       console.info("MUC autojoin", "Presence sent", { room, attempt });
     } catch (e) {
       console.warn("MUC autojoin", "Could not send presence", e);
-      this.update({ error: e instanceof Error ? e.message : "Autojoin failed" });
+      this.update({ room, nick, error: e instanceof Error ? e.message : "Autojoin failed" });
     }
   }
   setService(service: string) {
@@ -142,12 +187,13 @@ export class MucSession {
   }
 
   resetRoom(error = "") {
+    this.page = undefined;
     this.pendingAutojoin = "";
     this.autoAttempt = 0;
     clearTimeout(this.retryTimer);
     clearTimeout(this.timer);
     this.generation++;
-    this.update({ phase: "idle", members: [], lines: [], subject: "", error });
+    this.update({ ...emptyHistory, phase: "idle", members: [], lines: [], subject: "", error });
   }
   private send(node: Element) {
     const { socket } = this.transport();
@@ -176,7 +222,7 @@ export class MucSession {
     this.existingOnly = existingOnly;
     if (existingOnly) console.info("MUC bookmark join", "Presence sent", room);
     this.generation++;
-    this.update({ room, nick, phase: "joining", error: "", lines: [], members: [], subject: "" });
+    this.update({ ...emptyHistory, room, nick, phase: "joining", error: "", lines: [], members: [], subject: "" });
     this.timer = setTimeout(() => {
       this.cancel("Room join timed out");
     }, 20000);
@@ -296,6 +342,7 @@ export class MucSession {
     await this.transport().iq.request({ type: "set", to, payload: query });
   }
   handle(root: Element): boolean {
+    if (this.page?.collect(root)) return true;
     const from = root.getAttribute("from") ?? "";
     const room = from.split("/")[0],
       nick = from.slice(room.length + 1);
@@ -320,7 +367,7 @@ export class MucSession {
         if (attempt === 1 && ["conflict", "resource-constraint", "service-unavailable"].includes(reason)) {
           this.update({ error: `Autojoin (${reason}). Retrying once…` });
           this.retryTimer = setTimeout(() => {
-            const current = this.bookmarks.snapshot();
+            const current = (this.retryStore ?? this.bookmarks).snapshot();
             if (!current.ready || !current.items.some((b) => b.room === room && b.autojoin)) {
               this.update({ error: "" });
               return;
@@ -370,14 +417,11 @@ export class MucSession {
     if (type !== "groupchat") return true;
     const subject = child(root, NS.CLIENT, "subject");
     if (subject) this.update({ subject: subject.textContent ?? "" });
-    const body = child(root, NS.CLIENT, "body")?.textContent;
-    if (body) {
-      const stamp = child(root, NS.DELAY, "delay")?.getAttribute("stamp");
-      const sid = Array.from(root.children)
-        .find((c) => c.namespaceURI === NS.SID && c.localName === "stanza-id" && c.getAttribute("by") === room)
-        ?.getAttribute("id");
-      const key = sid ? `room:${sid}` : JSON.stringify([nick, root.getAttribute("id") || crypto.randomUUID()]);
-      if (!s.lines.some((l) => l.key === key)) this.update({ lines: [...s.lines, { key, nick, body, time: Date.parse(stamp ?? "") || Date.now() }].slice(-300) });
+    const line = roomLine(root, room);
+    if (line) {
+      const lines = mergeRoomLines(s.lines, [line]);
+      const unread = s.unread + Number(lines.length > s.lines.length && !line.delayed && !!nick && nick !== s.nick);
+      this.update({ lines, unread });
     }
     return true;
   }

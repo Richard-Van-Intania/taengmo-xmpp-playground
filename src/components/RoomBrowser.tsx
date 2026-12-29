@@ -93,25 +93,22 @@ export default function RoomBrowser({ session, current, select }: { session: Muc
                 {current === jid ? (
                   <span>Joined</span>
                 ) : (
-                  !current && (
-                    <button
-                      type="button"
-                      className={button}
-                      onClick={() => {
-                        select(jid);
-                        setRooms(null);
-                        setSearch("");
-                      }}
-                    >
-                      Select room
-                    </button>
-                  )
+                  <button
+                    type="button"
+                    className={button}
+                    onClick={() => {
+                      select(jid);
+                      setRooms(null);
+                      setSearch("");
+                    }}
+                  >
+                    Select room
+                  </button>
                 )}
                 <RoomDetails session={session} jid={jid} />
               </li>
             ))}
           </ul>
-          {current && <p className="text-sm">Leave your current room before joining another.</p>}
         </>
       )}
     </div>

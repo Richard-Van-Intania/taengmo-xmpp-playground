@@ -1,4 +1,4 @@
-import { MucSession } from "./muc";
+import { Rooms } from "./rooms";
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
 import { type Avatar, answerCapabilities, avatarEvent, capabilityVersion, fetchAvatar, publishAvatar } from "./avatar";
 import { acknowledgeBlockingPush, applyBlockingPush, type BlockingPush, blockUsers, getBlocklist, parseBlockingPush, unblockAllUsers, unblockUsers } from "./blocking";
@@ -142,7 +142,7 @@ export class XMPPClient {
 
   public onError?: (error: Error) => void;
 
-  public readonly muc = new MucSession(() => {
+  public readonly muc = new Rooms(() => {
     if (!this.socket || !this.iq || !this.isOnline) throw new Error("Offline");
     return {socket: this.socket, iq: this.iq};
   }, (peer) => this.isBlocked(peer));
@@ -967,7 +967,7 @@ export class XMPPClient {
 
     this.startAutoPing();
 
-    this.muc.resetRoom();
+    this.muc.resetRoom(true);
     this.muc.startBookmarks(jid);
     this.onOnline?.(jid);
   }

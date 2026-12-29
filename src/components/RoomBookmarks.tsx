@@ -1,11 +1,12 @@
 import { useState, useSyncExternalStore } from "react";
 import type { Bookmark } from "@/xmpp/bookmarks";
 import type { MucSession } from "@/xmpp/muc";
+import type { Rooms } from "@/xmpp/rooms";
 
 const button = "rounded border px-3 py-1 text-sm cursor-pointer disabled:opacity-50";
 const input = "min-w-0 rounded border px-2 py-1";
-export default function RoomBookmarks({ session, username, select }: { session: MucSession; username: string; select: (room: string, nick: string) => void }) {
-  const store = session.bookmarks;
+export default function RoomBookmarks({ manager, session, username, select }: { manager: Rooms; session: MucSession; username: string; select: (room: string, nick: string) => void }) {
+  const store = manager.bookmarks;
   const b = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   const s = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
   const [draft, setDraft] = useState<Bookmark | null>(null);
@@ -46,7 +47,7 @@ export default function RoomBookmarks({ session, username, select }: { session: 
           {error || b.error}
         </p>
       )}
-      <p className="text-sm opacity-75">On login, the first autojoin room on this service opens in address order. Passwords must be entered manually.</p>
+      <p className="text-sm opacity-75">All rooms marked Autojoin on this service open at login. Passwords must be entered manually.</p>
       {s.phase === "confirming" && (
         <div role="alert" className="space-y-2 rounded border p-3">
           <strong>Set up {s.room}?</strong>
@@ -71,7 +72,7 @@ export default function RoomBookmarks({ session, username, select }: { session: 
           {s.room === item.room && (s.phase === "joining" || s.phase === "configuring") && <span role="status">Joining…</span>}
           {s.room === item.room && s.phase === "idle" && s.error && <span role="status">{s.error}</span>}
           {s.phase === "joined" && s.room === item.room && <span>Joined</span>}
-          {s.phase === "idle" && item.room.endsWith(`@${s.service}`) && (
+          {(s.phase === "idle" || s.room !== item.room) && item.room.endsWith(`@${s.service}`) && (
             <button
               type="button"
               className={button}
@@ -80,7 +81,7 @@ export default function RoomBookmarks({ session, username, select }: { session: 
                 select(item.room, nick);
                 setError("");
                 try {
-                  session.join(item.room, nick, "", true);
+                  manager.open(item.room, nick, "", true);
                 } catch (e) {
                   setError(e instanceof Error ? e.message : "Could not join");
                 }

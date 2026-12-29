@@ -1,21 +1,77 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MucSession } from "@/xmpp/muc";
+import type { Rooms } from "@/xmpp/rooms";
 import RoomBookmarks from "./RoomBookmarks";
 import RoomBrowser from "./RoomBrowser";
 import RoomSettingsPanel from "./RoomSettingsPanel";
 
 const input = "min-w-0 flex-1 rounded border px-3 py-2";
 const button = "cursor-pointer rounded border px-3 py-2 disabled:opacity-50";
-export default function GroupChat({ session, username }: { session: MucSession; username: string }) {
+export default function GroupChat({ session: manager, username }: { session: Rooms; username: string }) {
+  const { active, rooms } = useSyncExternalStore(manager.subscribe, manager.snapshot, manager.snapshot);
+  const session = rooms.find((r) => r.snapshot().room === active) ?? manager.lobby;
+  const total = rooms.reduce((sum, r) => sum + r.snapshot().unread, 0);
+  return (
+    <section className="w-full max-w-3xl space-y-3 rounded-xl border p-4">
+      <h2 className="text-xl font-semibold">Group chat {total > 0 && <span> · {total} unread</span>}</h2>
+      <nav aria-label="Group rooms" className="flex flex-wrap gap-2">
+        {rooms.map((r) => {
+          const { room, unread, phase } = r.snapshot();
+          return (
+            <button type="button" key={room} aria-pressed={room === active} onClick={() => manager.select(room)} className={button + (room === active ? " bg-blue-700 text-white" : "")}>
+              {room.split("@")[0]} {phase !== "joined" && (phase === "idle" ? "(check room)" : phase)}
+              {unread > 0 && <span className="ml-2 rounded-full bg-red-600 px-2 text-white">{unread}</span>}
+            </button>
+          );
+        })}
+        <button type="button" className={button} aria-pressed={!active} onClick={() => manager.select("")}>
+          + Join room
+        </button>
+      </nav>
+      <RoomView key={active} session={session} username={username} manager={manager} />
+    </section>
+  );
+}
+function RoomView({ session, username, manager }: { session: MucSession; username: string; manager: Rooms }) {
+  const lobby = useSyncExternalStore(manager.lobby.subscribe, manager.lobby.snapshot, manager.lobby.snapshot);
   const s = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
-  const [name, setName] = useState(s.room.split("@")[0]);
+  const [name, setName] = useState(s.room.split("@")[0] || manager.selection);
   const [nick, setNick] = useState(s.nick || username);
   const [error, setError] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const last = s.lines.at(-1)?.key;
+  const bottom = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const anchor = useRef<{ key: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const view = log.current;
+    if (!view || (!s.lines.length && !s.loading)) return;
+    if (anchor.current && !s.loading) {
+      const keep = anchor.current;
+      const row = Array.from(view.querySelectorAll<HTMLElement>("[data-line]")).find((e) => e.dataset.line === keep.key);
+      if (row) view.scrollTop += row.getBoundingClientRect().top - keep.top;
+      anchor.current = null;
+    } else if (pinned.current && !anchor.current) view.scrollTop = view.scrollHeight;
+  }, [s.loading, s.lines]);
   useEffect(() => {
-    if (last && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [last]);
+    const target = bottom.current;
+    if (!target || !s.unread || !last) return;
+    let visible = false;
+    const mark = () => {
+      if (visible && document.visibilityState === "visible" && manager.snapshot().active === s.room && session.snapshot().lines.at(-1)?.key === last) session.read();
+    };
+    const observer = new IntersectionObserver((entries) => {
+      visible = entries[0].isIntersecting;
+      mark();
+    });
+    observer.observe(target);
+    document.addEventListener("visibilitychange", mark);
+    return () => {
+      visible = false;
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", mark);
+    };
+  }, [session, manager, s.room, s.unread, last]);
   async function run(action: () => void | Promise<void>) {
     setError("");
     try {
@@ -27,15 +83,20 @@ export default function GroupChat({ session, username }: { session: MucSession; 
   const me = s.members.find((m) => m.nick === s.nick);
   const joined = s.phase === "joined";
   return (
-    <section className="w-full max-w-3xl space-y-3 rounded-xl border p-4">
-      <h2 className="text-xl font-semibold">Group chat</h2>
+    <div className="space-y-3">
       <p className="text-sm opacity-75">{s.phase === "idle" ? s.service || "Waiting for room service discovery" : `${s.room} · ${s.phase}`}</p>
       {(error || s.error) && (
         <p role="alert" className="text-red-500">
           {error || s.error}
         </p>
       )}
+      {session !== manager.lobby && s.phase === "idle" && (
+        <button type="button" className={button} onClick={() => manager.close(s.room)}>
+          Dismiss room
+        </button>
+      )}
       <RoomBookmarks
+        manager={manager}
         session={session}
         username={username}
         select={(room, preferred) => {
@@ -43,24 +104,38 @@ export default function GroupChat({ session, username }: { session: MucSession; 
           setNick(preferred);
         }}
       />
-      {s.service && <RoomBrowser session={session} current={s.phase === "idle" ? null : s.room} select={setName} />}
-      {s.invites.map((i) => (
+      {s.service && (
+        <RoomBrowser
+          session={session}
+          current={s.phase === "idle" ? null : s.room}
+          select={(room) => {
+            const open = manager.snapshot().rooms.some((r) => r.snapshot().room === room);
+            if (open) {
+              manager.select(room);
+              return;
+            }
+            manager.selection = room;
+            setName(room);
+            manager.select("");
+          }}
+        />
+      )}
+      {lobby.invites.map((i) => (
         <div key={i.room} className="flex flex-wrap items-center gap-2">
           {i.from} invited you to {i.room}
           <button
             type="button"
             className={button}
-            disabled={s.phase !== "idle"}
             onClick={() =>
               void run(() => {
-                session.join(i.room, nick, i.password);
+                manager.open(i.room, username, i.password);
                 setName(i.room.split("@")[0]);
               })
             }
           >
             Accept
           </button>
-          <button type="button" className={button} onClick={() => void run(() => session.decline(i))}>
+          <button type="button" className={button} onClick={() => void run(() => manager.lobby.decline(i))}>
             Decline
           </button>
         </div>
@@ -71,7 +146,7 @@ export default function GroupChat({ session, username }: { session: MucSession; 
           onSubmit={(e) => {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
-            void run(() => session.join(name, nick, String(data.get("password") || "")));
+            void run(() => manager.open(name, nick, String(data.get("password") || "")));
           }}
         >
           <p className="text-sm">Joining a new room creates it with server defaults. Other users may be able to find and enter it.</p>
@@ -144,14 +219,64 @@ export default function GroupChat({ session, username }: { session: MucSession; 
               Invite
             </button>
           </form>
-          <div ref={log} role="log" aria-label="Room messages" className="max-h-72 space-y-2 overflow-y-auto rounded border p-3">
+          <div className="flex items-center gap-2 text-sm" role="status">
+            {s.loading ? (
+              "Loading room history…"
+            ) : s.historyError ? (
+              <>
+                <span>Archive unavailable ({s.historyError}). Live chat still works.</span>
+                <button type="button" className={button} onClick={() => void session.history(!!s.cursor)}>
+                  Retry
+                </button>
+              </>
+            ) : s.cursor ? (
+              <button
+                type="button"
+                className={button}
+                onClick={() => {
+                  const row = log.current?.querySelector<HTMLElement>("[data-line]");
+                  if (row?.dataset.line) anchor.current = { key: row.dataset.line, top: row.getBoundingClientRect().top };
+                  pinned.current = false;
+                  void session.history(true);
+                }}
+              >
+                Load older messages
+              </button>
+            ) : s.loaded ? (
+              "Beginning of available history"
+            ) : null}
+          </div>
+          {s.unread > 0 && (
+            <button
+              type="button"
+              className={button}
+              onClick={() => {
+                pinned.current = true;
+                if (log.current) log.current.scrollTop = log.current.scrollHeight;
+                bottom.current?.scrollIntoView({ block: "nearest" });
+              }}
+            >
+              Jump to latest ({s.unread})
+            </button>
+          )}
+          <div
+            ref={log}
+            onScroll={(e) => {
+              const v = e.currentTarget;
+              pinned.current = v.scrollHeight - v.scrollTop - v.clientHeight < 24;
+            }}
+            role="log"
+            aria-label="Room messages"
+            className="max-h-72 space-y-2 overflow-y-auto rounded border p-3"
+          >
             {!last && <p>No room messages yet.</p>}
             {s.lines.map((l) => (
-              <div key={l.key}>
+              <div data-line={l.key} key={l.key}>
                 <strong>{l.nick || "Room"}</strong> <small>{new Date(l.time).toLocaleString()}</small>
                 <p className="whitespace-pre-wrap break-words">{l.body}</p>
               </div>
             ))}
+            <div ref={bottom} className="h-px" />
           </div>
           <form
             className="flex gap-2"
@@ -160,17 +285,28 @@ export default function GroupChat({ session, username }: { session: MucSession; 
               const form = e.currentTarget;
               void run(() => {
                 session.post(String(new FormData(form).get("body")));
+                session.draft = "";
                 form.reset();
               });
             }}
           >
-            <input className={input} name="body" required aria-label="Room message" placeholder={`Message ${s.room}`} />
+            <input
+              className={input}
+              name="body"
+              defaultValue={session.draft}
+              onChange={(e) => {
+                session.draft = e.target.value;
+              }}
+              required
+              aria-label="Room message"
+              placeholder={`Message ${s.room}`}
+            />
             <button type="submit" className={button} disabled={me?.role === "visitor"}>
               Send to room
             </button>
           </form>
         </>
       )}
-    </section>
+    </div>
   );
 }
