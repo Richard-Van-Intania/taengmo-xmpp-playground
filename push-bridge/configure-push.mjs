@@ -1,14 +1,16 @@
 // Node 24+. Keep the generated component password out of the checkout and command line.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import {randomBytes} from "node:crypto";
+import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseEnv } from "node:util";
 
-const bridge = resolve(
-	process.argv[2] ?? ".",
-);
-const env = parseEnv(readFileSync(resolve(bridge, ".env"), "utf8"));
+const rotate = process.argv.includes("--rotate");
+const bridge = resolve(process.argv.slice(2).find(arg=>arg!=="--rotate") ?? ".");
+const path = resolve(bridge, ".env");
+const raw = readFileSync(path,"utf8");
+const env = parseEnv(raw);
 const secret = env.COMPONENT_SECRET;
 if (
 	!/^[a-f0-9]{64}$/.test(secret ?? "") ||
@@ -33,18 +35,19 @@ function docker(args, input) {
 	return result.stdout;
 }
 
+const nextSecret=rotate?randomBytes(32).toString("hex"):secret;
 const listener = `  - port: 5347
     ip: "127.0.0.1"
     module: ejabberd_service
     hosts:
       push.localhost:
-        password: "${secret}"`;
+        password: "${nextSecret}"`;
 const settings = `  mod_push:
     notify_on: messages
     include_sender: false
     include_body: "New message"`;
 const original = docker(["cat", config]);
-let updated = original;
+let updated = original.replace(listener.replace(nextSecret,secret),listener);
 if (!updated.includes(listener)) {
 	if (/^[ \t]*[^#\n]*\b(?:5347|push\.localhost)\b/m.test(original)) {
 		throw Error(
@@ -95,10 +98,18 @@ mv "$tmp" "$file"`,
 	console.log("Backup in container:", backup);
 	try {
 		docker(["ejabberdctl", "reload_config"]);
+		if(rotate){
+			const changed=raw.replace("COMPONENT_SECRET="+secret,"COMPONENT_SECRET="+nextSecret);
+			if(parseEnv(changed).COMPONENT_SECRET!==nextSecret||readFileSync(path,"utf8")!==raw)throw Error("Unexpected .env");
+			const tmp=path+".rotate-"+randomBytes(8).toString("hex");
+			writeFileSync(tmp,changed,{mode:0o600,flag:"wx"});
+			renameSync(tmp,path);
+		}
 	} catch {
 		docker(["cp", backup, config]);
 		docker(["ejabberdctl", "reload_config"]);
-		throw Error("Reload failed. Previous configuration restored.");
+		throw Error("Installation failed. Previous configuration restored.");
 	}
 	console.log("Push settings applied. Start the push bridge.");
 }
+

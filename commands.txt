@@ -33,15 +33,15 @@ docker exec -it taengmo-ejabberd \
 
 http://localhost:5280/admin/
 admin@localhost
-934df2e78e97c14e61594d518c56147941989c0bf47478694432ddb830df5451
+[password removed]
 
 
 alice@localhost
-d6f318c6bea3237ce95ec81fbbbe2146f697c30cc03effbeefb923fa7f068bfe
+[password removed]
 
 
 bob@localhost
-dc11f2c73f1ed622faa3760aec37e7f935ade568af842e4cc87026830a1fa308
+[password removed]
 
 | Username | JID |
 |---|---|
@@ -56,14 +56,7 @@ dc11f2c73f1ed622faa3760aec37e7f935ade568af842e4cc87026830a1fa308
 | kate | kate@localhost |
 | leo | leo@localhost |
 
-3c3a18dfa9fa00659fdb16404ef45447dbea6cb28f9e4cfcbd5d851db81100e2
+[password removed]
 
 
-Keep this private. Add the following item under listen in ejabberd.yml
-  - port: 5347
-    ip: "127.0.0.1"
-    module: ejabberd_service
-    hosts:
-      push.localhost:
-        password: "82fe9bfbe0f68a1c1631babda4210f6bd388a8d395de761151f3b278d038cbd9"
-richard@Richards-Mac-Mini push-bridge % 
+# Configure push from push-bridge using node configure-push.mjs --rotate

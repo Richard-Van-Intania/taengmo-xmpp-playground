@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { parse } from "dotenv";
+import { existsSync, writeFileSync } from "node:fs";
+
 import { generateVAPIDKeys } from "web-push";
 
 if (!existsSync(".env")) {
@@ -15,12 +15,4 @@ if (!existsSync(".env")) {
     { mode: 0o600, flag: "wx" },
   );
 }
-const config = parse(readFileSync(".env"));
-console.log(
-  "Keep this private. Add the following item under listen in ejabberd.yml\n" +
-    '  - port: 5347\n    ip: "127.0.0.1"\n    module: ejabberd_service\n    hosts:\n      push.' +
-    config.XMPP_DOMAIN +
-    ':\n        password: "' +
-    config.COMPONENT_SECRET +
-    '"',
-);
+console.log("Private configuration ready. Run node configure-push.mjs");
