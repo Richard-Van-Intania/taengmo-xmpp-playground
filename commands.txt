@@ -57,3 +57,13 @@ dc11f2c73f1ed622faa3760aec37e7f935ade568af842e4cc87026830a1fa308
 | leo | leo@localhost |
 
 3c3a18dfa9fa00659fdb16404ef45447dbea6cb28f9e4cfcbd5d851db81100e2
+
+
+Keep this private. Add the following item under listen in ejabberd.yml
+  - port: 5347
+    ip: "127.0.0.1"
+    module: ejabberd_service
+    hosts:
+      push.localhost:
+        password: "82fe9bfbe0f68a1c1631babda4210f6bd388a8d395de761151f3b278d038cbd9"
+richard@Richards-Mac-Mini push-bridge % 
