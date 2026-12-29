@@ -1,3 +1,4 @@
+import { Bookmarks } from "./bookmarks";
 import { discoverInfo, discoverItems } from "./discovery";
 import type { IQManager } from "./iq";
 import { NS } from "./namespaces";
@@ -47,8 +48,32 @@ export class MucSession {
       this.update({ invites: [...this.state.invites.filter((i) => i.room !== invite.room), invite].slice(-20) });
     }
   }
+  private pendingAutojoin = "";
+  private existingOnly = false;
+  readonly bookmarks = new Bookmarks(
+    () => this.transport().iq,
+    () => this.tryAutojoin(),
+  );
+  startBookmarks(jid: string, resumed = false) {
+    this.pendingAutojoin = resumed ? "" : jid.split("@")[0];
+    this.bookmarks.start(jid);
+  }
+  private tryAutojoin() {
+    const { items, ready } = this.bookmarks.snapshot();
+    if (!this.pendingAutojoin || !this.state.service || !ready) return;
+    const fallback = this.pendingAutojoin;
+    this.pendingAutojoin = "";
+    const b = items.find((item) => item.autojoin && this.isRoom(item.room));
+    if (!b || this.state.phase !== "idle") return;
+    try {
+      this.join(b.room, b.nick || fallback, "", true);
+    } catch (e) {
+      this.update({ error: e instanceof Error ? e.message : "Autojoin failed" });
+    }
+  }
   setService(service: string) {
     if (!this.state.service) this.update({ service });
+    this.tryAutojoin();
     for (const invite of this.earlyInvites.splice(0)) this.receiveInvite(invite);
   }
   private isRoom(jid: string) {
@@ -101,7 +126,7 @@ export class MucSession {
     if (socket.readyState !== WebSocket.OPEN) throw Error("Connection unavailable");
     socket.send(new XMLSerializer().serializeToString(node));
   }
-  join(name: string, nickname: string, password = "") {
+  join(name: string, nickname: string, password = "", existingOnly = false) {
     const { service, phase } = this.state;
     const nick = nickname.trim();
     const normalized = name.trim().toLowerCase();
@@ -117,6 +142,8 @@ export class MucSession {
     x.appendChild(el(NS.MUC, "history", { maxstanzas: "30" }));
     p.appendChild(x);
     this.send(p);
+    this.pendingAutojoin = "";
+    this.existingOnly = existingOnly;
     this.generation++;
     this.update({ room, nick, phase: "joining", error: "", lines: [], members: [], subject: "" });
     this.timer = setTimeout(() => {
@@ -260,7 +287,14 @@ export class MucSession {
         members.push({ nick, role: item.getAttribute("role") ?? "", affiliation: item.getAttribute("affiliation") ?? "" });
         this.update({ members, nick: self ? nick : s.nick });
         if (self && s.phase === "joining") {
-          if (codes.has("201")) void this.configure();
+          if (codes.has("201") && this.existingOnly) {
+            const cancel = ownerQuery();
+            cancel.appendChild(el(NS.DATA_FORMS, "x", { type: "cancel" }));
+            void this.transport()
+              .iq.request({ type: "set", to: room, payload: cancel })
+              .catch(() => {});
+            this.cancel("Bookmarked room no longer exists");
+          } else if (codes.has("201")) void this.configure();
           else this.joined();
         }
       }

@@ -495,6 +495,7 @@ export class XMPPClient {
 
   private async processStanza(data: string, root: Element, socket: WebSocket, iq: IQManager): Promise<void> {
     if (iq.handleResponse(root)) return;
+    if (this.muc.bookmarks.handle(root)) return;
     if (this.muc.handle(root)) return;
     if (this.capsVersion && answerCapabilities(socket, root, this.capsVersion)) return;
 
@@ -967,6 +968,7 @@ export class XMPPClient {
     this.startAutoPing();
 
     this.muc.resetRoom();
+    this.muc.startBookmarks(jid);
     this.onOnline?.(jid);
   }
 
@@ -1071,6 +1073,7 @@ export class XMPPClient {
   }
 
   public disconnect(): void {
+    this.muc.bookmarks.clear();
     this.muc.resetRoom();
     this.currentPresence = {};
     this.stopAutoPing();
@@ -1476,6 +1479,7 @@ export class XMPPClient {
 
     this.startAutoPing();
 
+    this.muc.startBookmarks(previousJid, true);
     this.onResumed?.(previousJid);
 
     return true;

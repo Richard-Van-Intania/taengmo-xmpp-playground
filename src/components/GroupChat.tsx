@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MucSession } from "@/xmpp/muc";
+import RoomBookmarks from "./RoomBookmarks";
 import RoomBrowser from "./RoomBrowser";
 import RoomSettingsPanel from "./RoomSettingsPanel";
 
@@ -34,6 +35,14 @@ export default function GroupChat({ session, username }: { session: MucSession; 
           {error || s.error}
         </p>
       )}
+      <RoomBookmarks
+        session={session}
+        username={username}
+        select={(room, preferred) => {
+          setName(room);
+          setNick(preferred);
+        }}
+      />
       {s.service && <RoomBrowser session={session} current={s.phase === "idle" ? null : s.room} select={setName} />}
       {s.invites.map((i) => (
         <div key={i.room} className="flex flex-wrap items-center gap-2">
