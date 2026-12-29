@@ -5,12 +5,13 @@ import { NS } from "./namespaces";
 type Transport = () => { socket: WebSocket; iq: IQManager };
 export class Rooms {
   notify = false;
+  private account = "";
   readonly lobby: MucSession;
   private sessions = new Map<string, MucSession>();
   private active = "";
   private listeners = new Set<() => void>();
   private view = { active: "", rooms: [] as MucSession[] };
-  private restore: { room: string; nick: string; unread: number; draft: string }[] = [];
+  private restore: { room: string; nick: string; draft: string }[] = [];
   private preferred = "";
   selection = "";
   constructor(
@@ -57,14 +58,14 @@ export class Rooms {
       if (current.snapshot().phase === "idle" && !background) current.join(room, nick, password, existingOnly);
       return;
     }
-    const session = new MucSession(this.transport, this.blocked);
+    const session = new MucSession(this.transport, this.blocked, this.account);
     session.setService(service);
     session.retryStore = this.bookmarks;
-    session.onMention = (from) => {
+    session.onMention = (from, mention) => {
       if (!this.notify || typeof Notification === "undefined" || Notification.permission !== "granted") return;
       if (this.active === room && document.visibilityState === "visible" && document.hasFocus()) return;
       try {
-        const n = new Notification("Room mention", { body: `${from} mentioned you in ${room}`, tag: `mention-${room}` });
+        const n = new Notification(mention ? "Room mention" : "Room message", { body: !mention ? `${from} posted in ${room}` : `${from} mentioned you in ${room}`, tag: `mention-${room}` });
         n.onclick = () => {
           window.focus();
           if (this.sessions.get(room) === session) this.select(room);
@@ -90,6 +91,7 @@ export class Rooms {
       }
       if (next === "joined" && previous !== "joined") {
         this.lobby.dismissInvite(room);
+        if (this.account) void session.picture();
         void session.checkIdentity();
         void session.history();
       }
@@ -121,25 +123,25 @@ export class Rooms {
     this.active = "";
     for (const session of old) {
       const { phase, room, nick } = session.snapshot();
-      if (recover && phase === "joined") this.restore.push({ room, nick, unread: session.snapshot().unread, draft: session.draft });
+      if (recover && phase === "joined") this.restore.push({ room, nick, draft: session.draft });
       session.resetRoom();
     }
     this.lobby.resetRoom();
     this.publish();
   }
   startBookmarks(jid: string, resumed = false) {
+    this.account = jid.split("/")[0];
     if (resumed) {
       for (const session of this.sessions.values()) {
         const s = session.snapshot();
         if (s.phase === "joined" && (!s.loaded || s.historyError)) void session.history();
       }
     } else {
-      for (const { room, nick, unread, draft } of this.restore.splice(0)) {
+      for (const { room, nick, draft } of this.restore.splice(0)) {
         this.open(room, nick, "", true, true);
         const session = this.sessions.get(room);
         if (session) {
           session.draft = draft;
-          session.restoreUnread(unread);
         }
       }
     }

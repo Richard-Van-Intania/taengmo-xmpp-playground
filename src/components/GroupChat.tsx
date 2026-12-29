@@ -8,6 +8,7 @@ import RoomBrowser from "./RoomBrowser";
 import { type Action, MentionAlerts, RoomComposer, RoomMessage } from "./RoomMessages";
 import RoomModeration from "./RoomModeration";
 import RoomSettingsPanel from "./RoomSettingsPanel";
+import RoomTools from "./RoomTools";
 
 const input = "min-w-0 flex-1 rounded border px-3 py-2";
 const button = "cursor-pointer rounded border px-3 py-2 disabled:opacity-50";
@@ -20,9 +21,10 @@ export default function GroupChat({ session: manager, username, service }: { ser
       <h2 className="text-xl font-semibold">Group chat {total > 0 && <span> · {total} unread</span>}</h2>
       <nav aria-label="Group rooms" className="flex flex-wrap gap-2">
         {rooms.map((r) => {
-          const { room, unread, phase, mentionCount } = r.snapshot();
+          const { room, unread, phase, mentionCount, whispers } = r.snapshot();
           return (
             <button type="button" key={room} aria-pressed={room === active} onClick={() => manager.select(room)} className={button + (room === active ? " bg-blue-700 text-white" : "")}>
+              {whispers.some((w) => !w.read) && <span>Private ({whispers.filter((w) => !w.read).length}) </span>}
               {room.split("@")[0]} {phase !== "joined" && (phase === "idle" ? "(check room)" : phase)}
               {mentionCount > 0 && <span className="rounded bg-amber-300 px-1 text-black">@ {mentionCount}</span>}
               {unread > 0 && <span className="ml-2 rounded-full bg-red-600 px-2 text-white">{unread}</span>}
@@ -63,7 +65,7 @@ function RoomView({ session, username, manager, service }: { service: UploadServ
   }, [s.loading, s.lines]);
   useEffect(() => {
     const target = bottom.current;
-    if (!target || !s.unread || !last) return;
+    if (!target || !s.unread || !last || s.loading) return;
     let visible = false;
     const mark = () => {
       if (visible && document.visibilityState === "visible" && manager.snapshot().active === s.room && session.snapshot().lines.at(-1)?.key === last) session.read();
@@ -79,7 +81,7 @@ function RoomView({ session, username, manager, service }: { service: UploadServ
       observer.disconnect();
       document.removeEventListener("visibilitychange", mark);
     };
-  }, [session, manager, s.room, s.unread, last]);
+  }, [session, manager, s.room, s.unread, last, s.loading]);
   async function run(action: () => void | Promise<void>) {
     setError("");
     try {
@@ -223,6 +225,7 @@ function RoomView({ session, username, manager, service }: { service: UploadServ
             <small>Room permissions apply. Changing your nickname here leaves your bookmark unchanged.</small>
           </details>
           {me?.role === "moderator" && !s.moderation && <small className="block">This room has not advertised message moderation (XEP-0425).</small>}
+          <RoomTools key={me?.visit} session={session} />
           <RoomModeration key={JSON.stringify([s.room, me?.visit, me?.role, me?.affiliation])} session={session} />
           <form
             className="flex gap-2"

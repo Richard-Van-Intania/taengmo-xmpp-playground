@@ -8,6 +8,7 @@ import { appendReply, createReplyFallback } from "./reply";
 import { type Changes, destroyQuery, ownerQuery, parseRoomSettings, type RoomSettings } from "./room-config";
 import { actor, mentions, mergeRoomLines, OCCUPANT, projectRoom, type RoomLine, RoomPage, roomLine } from "./room-history";
 import { moderationRequest, moderationVersion } from "./room-moderation";
+import { defaults, type Preference, parseVoice, RoomStorage, roomPicture, type Voice, voiceForm } from "./room-tools";
 import { type UploadOptions, uploadFile } from "./upload";
 
 const USER = `${NS.MUC}#user`;
@@ -21,7 +22,7 @@ function child(root: Element | undefined, ns: string, name: string) {
   return root && Array.from(root.children).find((c) => c.namespaceURI === ns && c.localName === name);
 }
 const ADMIN = `${NS.MUC}#admin`;
-export type ListKind = "member" | "admin" | "outcast";
+export type ListKind = "owner" | "member" | "admin" | "outcast";
 const changes = {
   Kick: { role: "none" },
   Mute: { role: "visitor" },
@@ -31,6 +32,7 @@ const changes = {
   Ban: { affiliation: "outcast" },
   "Grant membership": { affiliation: "member" },
   "Revoke membership": { affiliation: "none" },
+  "Make owner": { affiliation: "owner" },
   "Make admin": { affiliation: "admin" },
   "Demote to member": { affiliation: "member" },
 } as const;
@@ -38,20 +40,33 @@ export type ModerationAction = keyof typeof changes;
 export function actionsFor(me: Member, target: Member): ModerationAction[] {
   if (me.role !== "moderator" || target.nick === me.nick || (me.jid && target.jid === me.jid) || target.affiliation === "owner") return [];
   const owner = me.affiliation === "owner";
-  if (target.affiliation === "admin") return owner && target.jid ? ["Demote to member"] : [];
+  if (target.affiliation === "admin") return owner && target.jid ? ["Demote to member", "Make owner"] : [];
   const result: ModerationAction[] = [];
   if (target.role !== "moderator") result.push(target.role === "visitor" ? "Give voice" : "Mute", "Kick");
   if (owner || me.affiliation === "admin") {
     result.push(target.role === "moderator" ? "Remove moderator" : "Make moderator");
     if (target.jid) {
       result.push(target.affiliation === "member" ? "Revoke membership" : "Grant membership", "Ban");
-      if (owner) result.push("Make admin");
+      if (owner) result.push("Make admin", "Make owner");
     }
   }
   return result;
 }
 export type Member = { jid?: string; visit: string; occupant?: string; nick: string; role: string; affiliation: string };
-const emptyHistory = { moderation: "", typing: [] as string[], moderationNotice: "", occupants: false, publicJids: false, mentionCount: 0, loading: false, cursor: null as string | null, historyError: "", unread: 0, loaded: false };
+const emptyHistory = {
+  ...defaults,
+  moderation: "",
+  typing: [] as string[],
+  moderationNotice: "",
+  occupants: false,
+  publicJids: false,
+  mentionCount: 0,
+  loading: false,
+  cursor: null as string | null,
+  historyError: "",
+  unread: 0,
+  loaded: false,
+};
 type Invitation = { room: string; from: string; password: string };
 type State = typeof emptyHistory & {
   service: string;
@@ -72,6 +87,7 @@ export class MucSession {
   constructor(
     private transport: () => { socket: WebSocket; iq: IQManager },
     private blocked: (jid: string) => boolean,
+    readonly account = "",
   ) {}
   snapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -98,8 +114,8 @@ export class MucSession {
     }
   }
   private events: RoomLine[] = [];
-  private pending = new Map<string, boolean>();
-  onMention?: (from: string) => void;
+
+  onMention?: (from: string, mention: boolean) => void;
   private self() {
     const me = this.state.members.find((m) => m.nick === this.state.nick);
     return actor(me ?? { nick: this.state.nick }, this.state);
@@ -121,67 +137,209 @@ export class MucSession {
     try {
       const { features } = await discoverInfo(this.transport().iq, this.currentRoom());
       if (generation !== this.generation) return;
-      const identity = { moderation: moderationVersion(features), occupants: features.has(OCCUPANT), publicJids: features.has("muc_nonanonymous") };
+      const identity = { stableIds: features.has(NS.SID), moderation: moderationVersion(features), occupants: features.has(OCCUPANT), publicJids: features.has("muc_nonanonymous") };
       this.update(identity);
       this.ingest([]);
     } catch {
       /* Remain conservative when the room does not advertise occupant IDs. */
     }
   }
-  private ingest(events: RoomLine[], live = false) {
+  private storage = new RoomStorage("");
+  private lastDisplayed = "";
+  private avatarVersion = 0;
+  private counts() {
+    const pending = this.storage.pending;
+    return { unread: pending.size, mentionCount: Array.from(pending.values()).filter(Boolean).length, storageError: this.storage.error };
+  }
+  preferences(preference: Preference, markers: boolean) {
+    this.storage.preference = preference;
+    this.storage.markers = markers;
+    this.storage.save();
+    this.update({ preference, markers, storageError: this.storage.error });
+  }
+  private ingest(events: RoomLine[], live = false, recovered?: Set<string>) {
     const s = this.state;
     const merged = mergeRoomLines(this.events, events);
     const fresh = live && merged.length > this.events.length;
     this.events = merged;
     const lines = projectRoom(merged, s);
-    const line = events[0];
-    let unread = s.unread;
-    let mentionCount = s.mentionCount;
-    let notify = false;
-    if (fresh && !line.delayed && line.nick && line.nick !== s.nick && !line.reaction && !line.retract && !line.replace && !line.removed) {
-      notify = mentions(line.body, s.nick);
-      this.pending.set(line.key, notify);
-      unread++;
-      if (notify) mentionCount++;
-    }
-    for (const entry of lines)
-      if (entry.removed && this.pending.has(entry.key)) {
-        if (this.pending.get(entry.key)) mentionCount--;
-        this.pending.delete(entry.key);
-        unread--;
+    const db = this.storage;
+    const incoming = events[0];
+    let alert = false,
+      mention = false;
+    for (const line of lines) {
+      const key = line.roomId ?? line.key;
+      if (line.removed) {
+        db.pending.delete(key);
+        if (line.retract) db.pending.delete(line.retract);
+        continue;
       }
-    this.update({ lines, unread, mentionCount });
-    if (notify) this.onMention?.(line.nick);
+      const recent = fresh && line.key === incoming.key && !incoming.delayed;
+      const offline = !!line.archiveId && recovered?.has(line.archiveId);
+      if (!(recent || offline) || !line.nick || line.nick === s.nick || this.mine(line) || db.seen.has(key) || db.pending.has(key)) continue;
+      const tagged = mentions(line.body, s.nick);
+      db.pending.set(key, tagged);
+      if (recent) {
+        alert = true;
+        mention = tagged;
+      }
+    }
+    for (const line of events) if (line.retract && line.moderation) db.pending.delete(line.retract);
+    if (events.length) db.save();
+    this.update({ lines, ...this.counts() });
+    if (alert && (s.preference === "all" || (s.preference === "mentions" && mention))) this.onMention?.(incoming.nick, mention);
   }
   draft = "";
-  restoreUnread(count: number) {
-    if (count > 0) this.update({ unread: count });
-  }
   retryStore?: Bookmarks;
   onAutojoin?: (items: { room: string; nick: string }[]) => void;
   private page?: RoomPage;
   read() {
-    this.pending.clear();
-    if (this.state.unread) this.update({ unread: 0, mentionCount: 0 });
+    if (this.page && !this.state.loaded) return;
+    const s = this.state;
+    if (!s.unread) return;
+    const target = [...s.lines].reverse().find((l) => l.nick && l.nick !== s.nick && !l.removed && !this.mine(l) && l.roomId && this.storage.pending.has(l.roomId));
+    for (const id of this.storage.pending.keys()) this.storage.seen.add(id);
+    this.storage.pending.clear();
+    this.storage.save();
+    this.update(this.counts());
+    if (s.markers && s.stableIds && target?.roomId && target.roomId !== this.lastDisplayed && s.members.some((m) => m.nick === s.nick && m.role !== "visitor")) {
+      try {
+        const msg = this.message();
+        msg.appendChild(el(NS.MARKERS, "displayed", { id: target.roomId }));
+        msg.appendChild(el(NS.HINTS, "no-store"));
+        this.send(msg);
+        this.lastDisplayed = target.roomId;
+      } catch {
+        /* Read state is local even when a marker cannot be sent. */
+      }
+    }
   }
   async history(older = false) {
     const { room, phase, cursor } = this.state;
     if (phase !== "joined" || this.page || (older && !cursor)) return;
-    const page = new RoomPage(room);
-    this.page = page;
+    const generation = this.generation;
+    const db = this.storage;
+    const baseline = older ? null : db.cursor;
+    let before = older && cursor ? cursor : "";
+    const events: RoomLine[] = [];
+    const recovered = new Set<string>();
+    let newest: string | undefined;
+    let latest = 0;
+    const visited = new Set<string>();
     this.update({ loading: true, historyError: "" });
     try {
-      const result = await page.query(this.transport().iq, older && cursor ? cursor : "");
-      if (this.page !== page) return;
-      this.page = undefined;
-      this.ingest(result.lines);
-      this.update({ cursor: result.cursor, loading: false, loaded: true });
-      return result.cursor;
+      while (true) {
+        if (visited.has(before)) throw Error("Room archive cursor repeated");
+        visited.add(before);
+        const page = new RoomPage(room);
+        this.page = page;
+        const result = await page.query(this.transport().iq, before);
+        if (generation !== this.generation || this.page !== page) return;
+        latest = Math.max(latest, result.latest);
+        newest ??= result.ids.at(-1);
+        events.unshift(...result.lines);
+        const index = baseline ? result.ids.indexOf(baseline) : -1;
+        if (baseline !== null) {
+          for (const id of result.ids.slice(index + 1)) recovered.add(id);
+        }
+        if (baseline === null || index >= 0 || !result.cursor || !result.ids.length || (db.through > 0 && result.lines.some((line) => line.time < db.through))) {
+          // A server may have removed the checkpoint message during moderation.
+          if (baseline && index < 0) {
+            recovered.clear();
+            if (db.through) for (const event of events) if (event.archiveId && event.time > db.through) recovered.add(event.archiveId);
+          }
+          this.page = undefined;
+          if (!older) {
+            db.cursor = newest ?? "";
+            db.through = latest;
+          }
+          this.ingest(events, false, recovered);
+          db.save();
+          this.update({ cursor: result.cursor, loading: false, loaded: true, storageError: db.error });
+          return result.cursor;
+        }
+        before = result.cursor;
+      }
     } catch (e) {
-      if (this.page !== page) return;
+      if (generation !== this.generation) return;
       this.page = undefined;
       this.update({ loading: false, historyError: e instanceof Error ? e.message : "Archive unavailable" });
     }
+  }
+  async picture(file?: File | null) {
+    const room = this.currentRoom(),
+      generation = this.generation,
+      version = ++this.avatarVersion;
+    const check = () => {
+      if (generation !== this.generation || this.currentRoom() !== room) throw Error("Room changed");
+      if (file !== undefined) this.requireOwner(room);
+    };
+    try {
+      const picture = await roomPicture(this.transport().iq, room, check, file);
+      check();
+      if (version === this.avatarVersion) this.update({ picture, pictureError: "" });
+    } catch (e) {
+      if (generation === this.generation && version === this.avatarVersion) this.update({ pictureError: e instanceof Error ? e.message : "Avatar unavailable" });
+    }
+  }
+  private peer(visit: string) {
+    const m = this.state.members.find((m) => m.visit === visit);
+    if (!m || m.nick === this.state.nick || (m.jid && this.blocked(m.jid))) throw Error("Participant unavailable");
+    return m;
+  }
+  whisper(visit: string, body: string) {
+    if (!body.trim()) return;
+    const m = this.peer(visit);
+    const id = crypto.randomUUID();
+    const msg = el(NS.CLIENT, "message", { to: `${this.currentRoom()}/${m.nick}`, type: "chat", id });
+    msg.appendChild(el(NS.CLIENT, "body", {}, body));
+    msg.appendChild(el(USER, "x"));
+    this.send(msg);
+    this.update({ whispers: [...this.state.whispers, { visit, nick: m.nick, id, body, outgoing: true, read: true }] });
+  }
+  readPrivate(visit: string) {
+    if (this.state.whispers.some((w) => w.visit === visit && !w.read)) this.update({ whispers: this.state.whispers.map((w) => (w.visit === visit ? { ...w, read: true } : w)) });
+  }
+  requestVoice() {
+    if (!this.state.members.some((m) => m.nick === this.state.nick && m.role === "visitor")) throw Error("Only visitors need voice");
+    this.send(voiceForm(this.currentRoom()));
+  }
+  answerVoice(request: Voice, approve: boolean) {
+    this.moderator();
+    const member = this.state.members.find((m) => m.visit === request.visit);
+    if (member?.role !== "visitor" || !this.state.requests.includes(request)) throw Error("Request expired");
+    if (approve) this.send(voiceForm(this.currentRoom(), request));
+    this.update({ requests: this.state.requests.filter((r) => r !== request) });
+  }
+  private roomControl(root: Element, nick: string, type: string | null) {
+    const s = this.state;
+    const m = s.members.find((member) => member.nick === nick);
+    if (!nick) {
+      const voice = parseVoice(root);
+      if (voice && s.members.some((user) => user.nick === s.nick && user.role === "moderator")) {
+        const visitor = s.members.find((user) => user.nick === voice.nick && user.role === "visitor" && (!user.jid || user.jid === voice.jid.split("/")[0]));
+        if (visitor) this.update({ requests: [...s.requests.filter((r) => r.visit !== visitor.visit), { ...voice, visit: visitor.visit }] });
+        return true;
+      }
+      if (child(child(root, "vcard-temp:x:update", "x"), "vcard-temp:x:update", "photo") || child(root, USER, "x")?.getElementsByTagNameNS(USER, "status")[0]?.getAttribute("code") === "104") void this.picture();
+    }
+    if (!m || nick === s.nick) return false;
+    if (type === "chat" || !type || type === "normal") {
+      const body = child(root, NS.CLIENT, "body")?.textContent;
+      const id = root.getAttribute("id") || crypto.randomUUID();
+      if (body && !(m.jid && this.blocked(m.jid)) && !s.whispers.some((w) => w.visit === m.visit && w.id === id)) this.update({ whispers: [...s.whispers, { visit: m.visit, nick, id, body, outgoing: false, read: false }] });
+      return true;
+    }
+    const displayed = child(root, NS.MARKERS, "displayed")?.getAttribute("id");
+    if (type === "groupchat" && displayed && s.stableIds && !child(root, NS.CLIENT, "body")) {
+      const identity = (s.occupants && m.occupant) || m.jid;
+      if (!identity) return true;
+      const index = s.lines.findIndex((line) => line.roomId === displayed);
+      const previous = s.readers.get(identity);
+      if (index >= 0 && (!previous || index > s.lines.findIndex((line) => line.roomId === previous))) this.update({ readers: new Map(s.readers).set(identity, displayed) });
+      return true;
+    }
+    return false;
   }
   private pendingAutojoin = "";
   private rechecked = false;
@@ -285,7 +443,8 @@ export class MucSession {
     this.typingTimers.clear();
     this.lastTyping = 0;
     this.events = [];
-    this.pending.clear();
+    this.storage = new RoomStorage("");
+    this.lastDisplayed = "";
     this.page = undefined;
     this.pendingAutojoin = "";
     this.autoAttempt = 0;
@@ -321,7 +480,8 @@ export class MucSession {
     this.existingOnly = existingOnly;
     if (existingOnly) console.info("MUC bookmark join", "Presence sent", room);
     this.generation++;
-    this.update({ ...emptyHistory, room, nick, phase: "joining", error: "", lines: [], members: [], subject: "" });
+    this.storage = new RoomStorage(this.account ? JSON.stringify(["room-v1", this.account, room]) : "");
+    this.update({ ...emptyHistory, ...this.counts(), preference: this.storage.preference, markers: this.storage.markers, room, nick, phase: "joining", error: "", lines: [], members: [], subject: "" });
     this.timer = setTimeout(() => {
       this.cancel("Room join timed out");
     }, 20000);
@@ -492,6 +652,7 @@ export class MucSession {
       }
     }
     msg.appendChild(el(NS.CLIENT, "body", {}, prefix + text));
+    if (action?.kind !== "edit") msg.appendChild(el(NS.MARKERS, "markable"));
     this.send(msg);
   }
   react(key: string, emoji: string) {
@@ -549,7 +710,7 @@ export class MucSession {
   }
   private requireList(list: ListKind) {
     const me = this.moderator();
-    if (me.affiliation !== "owner" && !(me.affiliation === "admin" && list !== "admin")) throw Error("Insufficient room privileges");
+    if (me.affiliation !== "owner" && !(me.affiliation === "admin" && list !== "admin" && list !== "owner")) throw Error("Insufficient room privileges");
     return me;
   }
   async affiliations(list: ListKind) {
@@ -585,9 +746,11 @@ export class MucSession {
   async removeAffiliation(list: ListKind, jid: string, reason: string) {
     const generation = this.generation;
     const me = this.requireList(list);
-    if (!jid || jid === me.jid || !(await this.affiliations(list)).some((row) => row.jid === jid) || generation !== this.generation) throw Error("Room list changed. Refresh and try again.");
+    const currentList = await this.affiliations(list);
+    if (list === "owner" && (currentList.length < 2 || !this.account || jid === this.account)) throw Error("Keep your own ownership and at least one owner");
+    if (!jid || jid === me.jid || !currentList.some((row) => row.jid === jid) || generation !== this.generation) throw Error("Room list changed. Refresh and try again.");
     this.requireList(list);
-    await this.adminSet({ jid, affiliation: list === "admin" ? "member" : "none" }, reason);
+    await this.adminSet({ jid, affiliation: list === "owner" ? "admin" : list === "admin" ? "member" : "none" }, reason);
   }
   private async adminSet(attrs: Record<string, string>, reason: string) {
     const query = el(ADMIN, "query");
@@ -635,6 +798,10 @@ export class MucSession {
       return true;
     }
     if (presence) {
+      if (!nick && s.phase === "joined" && child(child(root, "vcard-temp:x:update", "x"), "vcard-temp:x:update", "photo")) {
+        void this.picture();
+        return true;
+      }
       if (this.existingOnly && s.phase === "joining" && nick === s.nick && type === "unavailable") {
         this.resetRoom("Room join ended before confirmation. Try again or check the room settings.");
         return true;
@@ -650,6 +817,7 @@ export class MucSession {
       const members = s.members.filter((m) => m.nick !== nick);
       if (type === "unavailable") {
         this.trackTyping(nick, false);
+        if (s.requests.some((r) => r.nick === nick)) this.update({ requests: s.requests.filter((r) => r.nick !== nick) });
         const renamed = codes.has("303") && item?.getAttribute("nick");
         const cause = codes.has("301") ? "banned" : codes.has("307") ? "kicked" : codes.has("321") ? "removed after an affiliation change" : codes.has("322") ? "removed because membership is required" : "";
         const reason = child(item, USER, "reason")?.textContent?.trim();
@@ -662,7 +830,12 @@ export class MucSession {
         const occupant = child(root, OCCUPANT, "occupant-id")?.getAttribute("id") || previous?.occupant;
         members.push({ nick, jid: item.getAttribute("jid")?.split("/")[0], occupant, visit: previous?.visit ?? crypto.randomUUID(), role: item.getAttribute("role") ?? "", affiliation: item.getAttribute("affiliation") ?? "" });
         const reason = child(item, USER, "reason")?.textContent?.trim();
-        this.update({ members, nick: self ? nick : s.nick, moderationNotice: reason ? `${nick} — ${reason}` : s.moderationNotice });
+        this.update({
+          members,
+          requests: self && item.getAttribute("role") !== "moderator" ? [] : s.requests.filter((r) => members.some((m) => m.visit === r.visit && m.role === "visitor")),
+          nick: self ? nick : s.nick,
+          moderationNotice: reason ? `${nick} — ${reason}` : s.moderationNotice,
+        });
         if (self && s.phase === "joining") {
           if (this.existingOnly) console.info("MUC bookmark join", "Self presence", room, Array.from(codes));
           if (codes.has("201") && this.existingOnly) {
@@ -675,6 +848,7 @@ export class MucSession {
       }
       return true;
     }
+    if (s.phase === "joined" && this.roomControl(root, nick, type)) return true;
     if (child(x, USER, "decline")) this.update({ error: "Invitation declined" });
     if (type !== "groupchat") return true;
     const subject = child(root, NS.CLIENT, "subject");

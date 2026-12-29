@@ -37,7 +37,7 @@ export function MentionAlerts({ manager }: { manager: Rooms }) {
   return (
     <div className="space-x-2 text-sm">
       <button type="button" className={btn} onClick={() => void toggle()}>
-        {enabled ? "Disable" : "Enable"} desktop mentions
+        {enabled ? "Disable" : "Enable"} desktop alerts
       </button>
       {error}
     </div>
@@ -48,6 +48,7 @@ export function RoomMessage({ line, session, start, run, quoted }: { line: RoomL
   const [confirming, setConfirming] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const mine = session.mine(line);
+  const readers = s.members.filter((m) => m.nick !== s.nick && line.roomId && s.readers.get((s.occupants && m.occupant) || m.jid || "") === line.roomId).map((m) => m.nick);
   const muted = s.members.find((m) => m.nick === s.nick)?.role === "visitor";
   const counts = new Map<string, number>();
   for (const emojis of line.votes?.values() ?? []) for (const e of emojis) counts.set(e, (counts.get(e) ?? 0) + 1);
@@ -60,6 +61,7 @@ export function RoomMessage({ line, session, start, run, quoted }: { line: RoomL
       <small>
         {new Date(line.time).toLocaleString()} {line.edited && !line.removed ? "· edited" : ""}
       </small>
+      {!!readers.length && !line.removed && <small className="block">Read up to here by {readers.join(", ")}</small>}
       {line.removed ? (
         <p className="italic break-words">
           {line.moderation ? (

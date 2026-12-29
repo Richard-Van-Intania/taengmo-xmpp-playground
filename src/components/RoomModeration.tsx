@@ -2,8 +2,8 @@ import { useState } from "react";
 import { actionsFor, type ListKind, type MucSession } from "@/xmpp/muc";
 
 const button = "cursor-pointer rounded border px-3 py-1 text-sm disabled:opacity-50";
-const lists = { outcast: "Banned users", member: "Members", admin: "Administrators" };
-const remove = { outcast: "Unban", member: "Revoke membership", admin: "Demote to member" };
+const lists = { owner: "Owners", outcast: "Banned users", member: "Members", admin: "Administrators" };
+const remove = { owner: "Demote to admin", outcast: "Unban", member: "Revoke membership", admin: "Demote to member" };
 type Choice = { label: string; target: string; execute: (reason: string) => Promise<void> };
 
 export default function RoomModeration({ session }: { session: MucSession }) {
@@ -68,9 +68,9 @@ export default function RoomModeration({ session }: { session: MucSession }) {
         <div className="rounded-lg border p-3 space-y-2">
           <h3 className="font-semibold">Room moderation</h3>
           <div className="flex flex-wrap gap-2">
-            {(["outcast", "member", "admin"] as const).map(
+            {(["outcast", "member", "admin", "owner"] as const).map(
               (kind) =>
-                (owner || kind !== "admin") && (
+                (owner || (kind !== "admin" && kind !== "owner")) && (
                   <button type="button" className={button} key={kind} disabled={busy || !!choice} aria-pressed={list === kind} onClick={() => void run(() => show(kind))}>
                     {lists[kind]}
                   </button>
@@ -98,7 +98,7 @@ export default function RoomModeration({ session }: { session: MucSession }) {
               {rows.map((row) => (
                 <div key={row.jid} className="flex flex-wrap items-center gap-2 break-all">
                   {row.jid} {row.reason && <span>— {row.reason}</span>}
-                  {row.jid !== me?.jid && (
+                  {row.jid !== me?.jid && row.jid !== session.account && (list !== "owner" || rows.length > 1) && (
                     <button type="button" disabled={busy || !!choice} className={button} onClick={() => choose({ label: remove[list], target: row.jid, execute: (reason) => session.removeAffiliation(list, row.jid, reason) })}>
                       {remove[list]}
                     </button>
@@ -128,6 +128,11 @@ export default function RoomModeration({ session }: { session: MucSession }) {
           </strong>
           {choice.label === "Ban" && <p>This removes the account and prevents it from rejoining until unbanned.</p>}
           {choice.label === "Unban" && <p>Unbanning does not restore membership.</p>}
+          {choice.label === "Make owner" && (
+            <label className="block">
+              <input type="checkbox" required /> Grant full room control, including room destruction and ownership changes.
+            </label>
+          )}
           {choice.label === "Make admin" && <p>Admins can ban users and manage membership.</p>}
           <label className="block">
             Reason (optional, may be visible to others)

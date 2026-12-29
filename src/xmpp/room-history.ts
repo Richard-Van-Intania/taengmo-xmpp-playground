@@ -178,6 +178,8 @@ export function mentions(body: string, nick: string) {
 export class RoomPage {
   private id = crypto.randomUUID();
   private lines: RoomLine[] = [];
+  private ids: string[] = [];
+  private latest = 0;
   constructor(private room: string) {}
   collect(root: Element) {
     if (root.localName !== "message" || root.namespaceURI !== NS.CLIENT || root.getAttribute("from") !== this.room) return false;
@@ -187,7 +189,10 @@ export class RoomPage {
     const forwarded = child(result, NS.FORWARD, "forwarded");
     const message = child(forwarded, NS.CLIENT, "message");
     const stamp = child(forwarded, NS.DELAY, "delay")?.getAttribute("stamp");
+    if (id) this.ids.push(id);
     if (id && message && stamp) {
+      const time = Date.parse(stamp);
+      if (Number.isFinite(time)) this.latest = Math.max(time, this.latest);
       const line = roomLine(message, this.room, id, stamp);
       if (line) this.lines.push(line);
     }
@@ -211,6 +216,6 @@ export class RoomPage {
     if (!fin) throw Error("Missing room archive confirmation");
     const first = child(child(fin, NS.RSM, "set"), NS.RSM, "first")?.textContent;
     const complete = ["true", "1"].includes(fin.getAttribute("complete") ?? "");
-    return { lines: this.lines, cursor: !complete && first && first !== before ? first : null };
+    return { latest: this.latest, ids: this.ids, lines: this.lines, cursor: !complete && first && first !== before ? first : null };
   }
 }
