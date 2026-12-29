@@ -47,6 +47,18 @@ export default function RoomBookmarks({ session, username, select }: { session: 
         </p>
       )}
       <p className="text-sm opacity-75">On login, the first autojoin room on this service opens in address order. Passwords must be entered manually.</p>
+      {s.phase === "confirming" && (
+        <div role="alert" className="space-y-2 rounded border p-3">
+          <strong>Set up {s.room}?</strong>
+          <p>The server reported a new room (201). Continuing uses server defaults. Previous membership and privacy settings may be different.</p>
+          <button type="button" className={button} onClick={() => session.confirmBookmarkCreation(true)}>
+            Create and join
+          </button>
+          <button type="button" className={button} onClick={() => session.confirmBookmarkCreation(false)}>
+            Cancel
+          </button>
+        </div>
+      )}
       {b.items.map((item) => (
         <div key={item.room} className="flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1 break-all">
@@ -56,6 +68,8 @@ export default function RoomBookmarks({ session, username, select }: { session: 
               {item.autojoin ? " · Autojoin" : ""}
             </p>
           </div>
+          {s.room === item.room && (s.phase === "joining" || s.phase === "configuring") && <span role="status">Joining…</span>}
+          {s.room === item.room && s.phase === "idle" && s.error && <span role="status">{s.error}</span>}
           {s.phase === "joined" && s.room === item.room && <span>Joined</span>}
           {s.phase === "idle" && item.room.endsWith(`@${s.service}`) && (
             <button

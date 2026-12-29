@@ -17,7 +17,7 @@ function child(root: Element | undefined, ns: string, name: string) {
 type Member = { nick: string; role: string; affiliation: string };
 type Line = { key: string; nick: string; body: string; time: number };
 type Invitation = { room: string; from: string; password: string };
-type State = { service: string; room: string; nick: string; phase: "idle" | "joining" | "configuring" | "joined" | "leaving"; members: Member[]; lines: Line[]; subject: string; error: string; invites: Invitation[] };
+type State = { service: string; room: string; nick: string; phase: "idle" | "joining" | "confirming" | "configuring" | "joined" | "leaving"; members: Member[]; lines: Line[]; subject: string; error: string; invites: Invitation[] };
 export class MucSession {
   private state: State = { service: "", room: "", nick: "", phase: "idle", members: [], lines: [], subject: "", error: "", invites: [] };
   private listeners = new Set<() => void>();
@@ -174,6 +174,7 @@ export class MucSession {
     this.autoAttempt = 0;
     this.pendingAutojoin = "";
     this.existingOnly = existingOnly;
+    if (existingOnly) console.info("MUC bookmark join", "Presence sent", room);
     this.generation++;
     this.update({ room, nick, phase: "joining", error: "", lines: [], members: [], subject: "" });
     this.timer = setTimeout(() => {
@@ -200,6 +201,22 @@ export class MucSession {
     this.autoAttempt = 0;
     clearTimeout(this.timer);
     this.update({ phase: "joined", invites: this.state.invites.filter((i) => i.room !== this.state.room) });
+  }
+  confirmBookmarkCreation(accept: boolean) {
+    if (this.state.phase !== "confirming") return;
+    if (accept) {
+      void this.configure();
+      return;
+    }
+    const cancel = ownerQuery();
+    cancel.appendChild(el(NS.DATA_FORMS, "x", { type: "cancel" }));
+    try {
+      void this.transport()
+        .iq.request({ type: "set", to: this.state.room, payload: cancel })
+        .catch(() => {});
+    } finally {
+      this.cancel("New room setup cancelled. Bookmark kept.");
+    }
   }
   private async configure() {
     const generation = this.generation;
@@ -316,6 +333,10 @@ export class MucSession {
       return true;
     }
     if (presence) {
+      if (this.existingOnly && s.phase === "joining" && nick === s.nick && type === "unavailable") {
+        this.resetRoom("Room join ended before confirmation. Try again or check the room settings.");
+        return true;
+      }
       if (!x || !nick) return true;
       const codes = new Set(
         Array.from(x.children)
@@ -334,13 +355,11 @@ export class MucSession {
         members.push({ nick, role: item.getAttribute("role") ?? "", affiliation: item.getAttribute("affiliation") ?? "" });
         this.update({ members, nick: self ? nick : s.nick });
         if (self && s.phase === "joining") {
+          if (this.existingOnly) console.info("MUC bookmark join", "Self presence", room, Array.from(codes));
           if (codes.has("201") && this.existingOnly) {
-            const cancel = ownerQuery();
-            cancel.appendChild(el(NS.DATA_FORMS, "x", { type: "cancel" }));
-            void this.transport()
-              .iq.request({ type: "set", to: room, payload: cancel })
-              .catch(() => {});
-            this.cancel("Bookmarked room no longer exists");
+            // A bookmark identifies a JID, not the lifetime of the room.
+            clearTimeout(this.timer);
+            this.update({ phase: "confirming" });
           } else if (codes.has("201")) void this.configure();
           else this.joined();
         }
