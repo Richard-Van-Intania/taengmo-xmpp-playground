@@ -7,12 +7,14 @@ import { Avatar } from "./Avatar";
 import MessageAttachment from "./MessageAttachment";
 import MessageEditor from "./MessageEditor";
 import MessageReactions from "./MessageReactions";
+import MessageSearch from "./MessageSearch";
 
 interface MessageListProps {
+  peer: string;
   messages: ConversationMessage[];
   loadingHistory: boolean;
   hasMoreHistory: boolean;
-  onLoadOlder: () => void;
+  onLoadOlder: () => Promise<string | null | undefined> | undefined;
   onDisplayed: (messageId: string) => boolean;
   onReply: (message: ConversationMessage) => void;
 
@@ -44,6 +46,7 @@ function getMessageKey(message: ConversationMessage) {
 }
 
 export default function MessageList({
+  peer,
   messages,
   loadingHistory,
   hasMoreHistory,
@@ -287,6 +290,16 @@ export default function MessageList({
 
   return (
     <div className="flex w-full max-w-5xl flex-col gap-2">
+      {peer && (
+        <MessageSearch
+          scope={peer}
+          container={containerRef}
+          loading={loadingHistory}
+          more={hasMoreHistory}
+          load={onLoadOlder}
+          entries={messages.filter((m) => !m.retractedAt).map((m) => ({ key: getMessageKey(m), sender: m.from, time: m.timestamp.getTime(), text: m.body, file: isTrustedUploadUrl(m.body) ? m.body : undefined }))}
+        />
+      )}
       <div className="flex h-6 items-center justify-center text-sm text-gray-500">
         {loadingHistory ? (
           <span>Loading history...</span>

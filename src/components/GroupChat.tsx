@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { MucSession } from "@/xmpp/muc";
 import type { Rooms } from "@/xmpp/rooms";
 import type { UploadService } from "@/xmpp/upload";
+import MessageSearch from "./MessageSearch";
 import RoomBookmarks from "./RoomBookmarks";
 import RoomBrowser from "./RoomBrowser";
 import { type Action, MentionAlerts, RoomComposer, RoomMessage } from "./RoomMessages";
@@ -88,6 +89,12 @@ function RoomView({ session, username, manager, service }: { service: UploadServ
   }
   const me = s.members.find((m) => m.nick === s.nick);
   const joined = s.phase === "joined";
+  function loadOlder() {
+    const row = log.current?.querySelector<HTMLElement>("[data-line]");
+    if (row?.dataset.line) anchor.current = { key: row.dataset.line, top: row.getBoundingClientRect().top };
+    pinned.current = false;
+    return session.history(true);
+  }
   return (
     <div className="space-y-3">
       <p className="text-sm opacity-75">{s.phase === "idle" ? s.service || "Waiting for room service discovery" : `${s.room} · ${s.phase}`}</p>
@@ -225,6 +232,14 @@ function RoomView({ session, username, manager, service }: { service: UploadServ
               Invite
             </button>
           </form>
+          <MessageSearch
+            scope={s.room}
+            container={log}
+            more={!!s.cursor}
+            loading={s.loading}
+            load={loadOlder}
+            entries={s.lines.filter((line) => !line.removed).map((line) => ({ key: line.key, text: line.body, file: line.url, sender: line.nick, time: line.time }))}
+          />
           <div className="flex items-center gap-2 text-sm" role="status">
             {s.loading ? (
               "Loading room history…"
@@ -236,16 +251,7 @@ function RoomView({ session, username, manager, service }: { service: UploadServ
                 </button>
               </>
             ) : s.cursor ? (
-              <button
-                type="button"
-                className={button}
-                onClick={() => {
-                  const row = log.current?.querySelector<HTMLElement>("[data-line]");
-                  if (row?.dataset.line) anchor.current = { key: row.dataset.line, top: row.getBoundingClientRect().top };
-                  pinned.current = false;
-                  void session.history(true);
-                }}
-              >
+              <button type="button" className={button} onClick={loadOlder}>
                 Load older messages
               </button>
             ) : s.loaded ? (

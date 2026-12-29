@@ -1352,6 +1352,7 @@ export default function Home() {
         complete: result.complete,
         hasMore,
       });
+      return hasMore ? result.first : null;
     } catch (error) {
       if (clientRef.current === client && conversationVersionRef.current === version) {
         console.error("History loading failed:", error);
@@ -1375,7 +1376,7 @@ export default function Home() {
     if (historyLoadingRef.current) return;
     if (!hasMoreHistoryRef.current) return;
 
-    void loadHistory(client, recipient, cursor);
+    return loadHistory(client, recipient, cursor);
   }
 
   function resetPagination() {
@@ -2049,6 +2050,7 @@ export default function Home() {
 
           <MessageList
             key={`list-${jid}-${recipient}`}
+            peer={recipient ?? ""}
             messages={displayedMessages}
             loadingHistory={loadingHistory}
             hasMoreHistory={hasMoreHistory}

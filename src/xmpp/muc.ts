@@ -145,6 +145,7 @@ export class MucSession {
       this.page = undefined;
       this.ingest(result.lines);
       this.update({ cursor: result.cursor, loading: false, loaded: true });
+      return result.cursor;
     } catch (e) {
       if (this.page !== page) return;
       this.page = undefined;
