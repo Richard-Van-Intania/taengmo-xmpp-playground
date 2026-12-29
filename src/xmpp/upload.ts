@@ -26,6 +26,8 @@ export interface UploadedFile {
   contentType: string;
 }
 
+// XEP-0363 slots contain capability URLs. For production configure trusted
+// upload and download origins explicitly and keep URL paths out of logs.
 export function isTrustedUploadUrl(value: string): boolean {
   try {
     const url = new URL(value);

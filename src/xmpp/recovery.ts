@@ -166,6 +166,8 @@ export class MessageRecoveryQueue {
     };
   }
 
+  // A matching outgoing archive row can resolve uncertainty. A miss on
+  // one page proves nothing and automatic retry could duplicate a delivery.
   public reconcile(archivedMessages: readonly ArchivedMessage[], myJid: string, recipient: string): ReconciliationResult {
     const myBareJid = myJid.split("/")[0];
     const recipientBareJid = recipient.split("/")[0];

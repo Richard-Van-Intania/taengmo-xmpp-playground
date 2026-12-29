@@ -866,6 +866,8 @@ export class XMPPClient {
       console.warn("Debug: skipping session resumption");
     }
 
+    // XEP-0198 resumes an already bound resource. Binding first would create
+    // a new session and lose the chance to reconcile the old stanza counters.
     const canResume = !skipResume && this.canResumeSession();
 
     if (canResume) {

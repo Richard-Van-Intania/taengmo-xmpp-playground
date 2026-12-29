@@ -74,6 +74,8 @@ export function normalizeMessage(message: ChatMessage | ArchivedMessage, myJid: 
   };
 }
 
+// Live delivery, carbons and MAM can describe the same chat. Scope client
+// ids by sender (XEP-0359). Distinct archive rows can survive a manual retry.
 export function mergeMessages(previous: ConversationMessage[], incoming: ConversationMessage[]): ConversationMessage[] {
   const messages = [...previous];
 

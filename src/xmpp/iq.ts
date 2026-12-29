@@ -95,6 +95,8 @@ export class IQManager {
       return false;
     }
 
+    // An IQ id correlates a response but does not authenticate its sender.
+    // Keep address checks specific to the target (account, server or service).
     // Validate the expected sender.
     if (pending.expectedFrom) {
       if (from !== null && from !== pending.expectedFrom) {

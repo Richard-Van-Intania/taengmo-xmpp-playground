@@ -93,6 +93,8 @@ function archiveEvents(rows: ArchiveRow[], account: string, peer: string): Unrea
   return events;
 }
 
+// First sync records a baseline without marking the entire archive unread.
+// Later syncs walk backwards from the newest page to the saved checkpoint.
 async function scanGap(client: XMPPClient, peer: string, prior: Checkpoint | undefined, active: () => boolean) {
   const batches: ArchiveRow[][] = [];
   let before = "";
@@ -240,6 +242,8 @@ function openUnreadStore(account: string, publish: (inbox: Inbox, temporary: boo
       req.onerror = () => reject(req.error);
     });
   }
+  // Persist unread changes and the checkpoint together. A crash between
+  // separate writes could skip unread events on the next login.
   function commitGap(peer: string, prior: Checkpoint | undefined, head: Checkpoint, events: UnreadEvent[], active: () => boolean) {
     if (!db || closed || temporary) throw new Error("Unread storage unavailable");
     const tx = db.transaction("accounts", "readwrite");
@@ -495,6 +499,8 @@ export default function Home() {
     unreadStore(client)?.record({ kind: "arrival", peer, ids });
   }
 
+  // Switching contacts keeps the same XMPP connection. Pending history
+  // requests must also check which conversation is still selected.
   function selectConversation(contact: string) {
     const client = clientRef.current;
     const next = getBareJid(contact);

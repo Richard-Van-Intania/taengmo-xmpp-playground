@@ -307,6 +307,8 @@ export class StreamManagement {
       throw new Error("Invalid SM counter");
     }
 
+    // XEP-0198 h wraps at 2^32. Compare the unsigned delta with the queue
+    // length. A server ACK says nothing about whether the recipient read a chat.
     const count = (h - this.acknowledged) >>> 0;
 
     if (count > this.pending.length) {
@@ -469,6 +471,8 @@ export class StreamManagement {
       // Retransmit only stanzas the server has
       // not acknowledged.
       for (const stanza of this.pending) {
+        // Replay keeps the original sequence number. The managed send path
+        // would enqueue this stanza a second time.
         this.sendRaw(stanza.xml);
       }
 

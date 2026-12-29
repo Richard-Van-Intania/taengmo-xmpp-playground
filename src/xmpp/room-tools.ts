@@ -16,6 +16,8 @@ export const defaults = {
   preference: "mentions" as Preference,
   storageError: false,
 };
+// Browser-local room state can diverge between tabs. Use transactional
+// updates if multiple writers must preserve every unread event.
 export class RoomStorage {
   cursor: string | null = null;
   through = 0;

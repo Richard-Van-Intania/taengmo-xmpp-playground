@@ -1,5 +1,7 @@
 import type { IQManager } from "./iq";
 
+// Only enable and disable use XEP-0357. Device registration and tests
+// use a private protocol shared with push-bridge/bridge.mjs.
 const bridge = "urn:taengmo:webpush:1";
 const push = "urn:xmpp:push:0";
 export type PushCommand = { name: "key" } | { name: "register"; subscription: PushSubscriptionJSON } | { name: "enable" | "disable" | "remove" | "test"; node: string };

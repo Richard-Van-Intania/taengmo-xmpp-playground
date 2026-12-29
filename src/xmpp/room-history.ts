@@ -119,6 +119,8 @@ export function sameAuthor(a: RoomLine, b: RoomLine, identity: RoomIdentity, ret
   return a.nick === b.nick && !!a.visit && a.visit === b.visit;
 }
 // Keep control stanzas until older pages arrive, then replay against the original IDs.
+// A retraction can arrive before an older page containing its target.
+// Keep the control events when rebuilding the visible room timeline.
 export function projectRoom(events: RoomLine[], identity: RoomIdentity) {
   const lines: RoomLine[] = [];
   const byRoom = new Map<string, RoomLine>();

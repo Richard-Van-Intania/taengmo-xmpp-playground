@@ -127,6 +127,8 @@ export function sendMessage(socket: WebSocket, options: SendMessageOptions): str
 
   const xml = new XMLSerializer().serializeToString(message);
 
+  // Playground diagnostics only. Remove before release because the XML
+  // can contain private text, quoted messages and file access URLs.
   console.log("Outgoing message XML:", xml);
 
   socket.send(xml);

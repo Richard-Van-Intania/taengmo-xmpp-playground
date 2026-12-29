@@ -30,6 +30,8 @@ export function attach(xmpp, db, domain, publicKey, deliver) {
   db.exec("CREATE TABLE IF NOT EXISTS devices (node TEXT PRIMARY KEY, account TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL, data TEXT NOT NULL, tested INTEGER DEFAULT 0)");
   const lookup = db.prepare("SELECT * FROM devices WHERE node = ?");
   const remove = db.prepare("DELETE FROM devices WHERE node = ?");
+  // The component trusts the connected XMPP server to supply the sender.
+  // Never accept an account identity from the browser subscription payload.
   function owner({ stanza, from }) {
     if (!stanza.attrs.from || stanza.attrs.to !== service || from?.domain !== domain || !from.local || !from.resource) return;
     return from.bare().toString();

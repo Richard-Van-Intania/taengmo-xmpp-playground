@@ -77,6 +77,8 @@ export function parseReply(root: Element, body: string | null): ParsedReply {
   if (fallback && body !== null) {
     const range = Array.from(fallback.children).find((element) => element.namespaceURI === NS.FALLBACK && element.localName === "body");
 
+    // XEP-0428 offsets count Unicode code points. UTF-16 string indices
+    // would cut the fallback at the wrong position after an emoji.
     const characters = Array.from(body);
 
     if (range || fallback.children.length === 0) {

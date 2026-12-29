@@ -97,6 +97,8 @@ export class MAMManager {
 
     query.appendChild(set);
 
+    // XEP-0313 uses queryid on streamed results and the IQ id on the final
+    // response. The archive id is a third identifier, used for paging.
     // Register the collector before sending the request.
 
     const messages: ArchivedMessage[] = [];
