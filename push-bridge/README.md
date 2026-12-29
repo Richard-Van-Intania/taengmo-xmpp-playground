@@ -11,9 +11,16 @@ cd push-bridge
 npm ci
 npm test
 npm run setup -- your-contact@example.com
+node configure-push.mjs
 ```
 
 The setup command creates a private .env once and prints a listener with a generated password. Keep it private. Rerun setup to see the same listener. Back up .env securely. Losing the VAPID key requires browsers to resubscribe.
+
+For taengmo-ejabberd the installer reads the running container configuration and the local .env. It backs up the live YAML in the Docker volume, installs the loopback listener, updates mod_push and reloads the configuration. It attempts to restore the backup if reload fails. The installer refuses conflicting settings. Do not copy the live config or backup into Git. The server repository example is not mounted by Compose. Editing that file alone will not change the live server.
+
+**After the installer succeeds, skip steps 1–2 and the reload command. Start with docker compose up -d --build.**
+
+### Manual alternative
 
 1. Back up your running container's ejabberd.yml. Add the printed list item under the existing listen section. Port 5347 must be free in the container. Keep the listener on 127.0.0.1. The bridge shares the ejabberd container's network namespace.
 2. Under the existing modules section, add or update the following entry. Use ejabberd 23.10 or newer for notify_on.
