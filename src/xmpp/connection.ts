@@ -1,3 +1,4 @@
+import { pushCommand, type PushCommand } from "./push";
 import { Rooms } from "./rooms";
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
 import { type Avatar, answerCapabilities, avatarEvent, capabilityVersion, fetchAvatar, publishAvatar } from "./avatar";
@@ -1046,6 +1047,11 @@ export class XMPPClient {
 
     sendPresence(this.socket, options, this.capsVersion);
     this.currentPresence = { ...options };
+  }
+
+  public async webPush(command: PushCommand): Promise<string> {
+    if (!this.isOnline || !this.iq || !this.jid) throw Error("XMPP is offline");
+    return pushCommand(this.iq, this.jid.split("/")[0], command);
   }
 
   public async discoverInfo(to: string, node?: string): Promise<DiscoInfo> {

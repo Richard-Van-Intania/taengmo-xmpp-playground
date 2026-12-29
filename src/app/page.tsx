@@ -11,6 +11,7 @@ import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import MessageRecoveryPanel from "@/components/MessageRecoveryPanel";
 import PersonalPresence from "@/components/PersonalPresence";
+import PushPanel from "@/components/PushPanel";
 import ProfilePanel from "@/components/ProfilePanel";
 import RosterPanel from "@/components/RosterPanel";
 import SubscriptionPanel from "@/components/SubscriptionPanel";
@@ -1860,6 +1861,7 @@ export default function Home() {
 
       {jid && status === "online" && <ProfilePanel key={`profile-${jid}`} clientRef={clientRef} account={getBareJid(jid)} />}
       {jid && status === "online" && <AvatarEditor key={`avatar-${getBareJid(jid)}`} account={getBareJid(jid)} clientRef={clientRef} />}
+      {jid && status === "online" && <PushPanel key={`push-${jid}`} account={getBareJid(jid)} clientRef={clientRef} />}
       {jid && <PersonalPresence key={`presence-${getBareJid(jid)}`} clientRef={clientRef} online={status === "online"} />}
 
       {status === "resuming" && (

@@ -1,0 +1,11 @@
+name: taengmo-web-push
+services:
+  push:
+    build: .
+    network_mode: "container:taengmo-ejabberd"
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - subscriptions:/data
+volumes:
+  subscriptions:
