@@ -1,13 +1,12 @@
 /** biome-ignore-all lint/correctness/useExhaustiveDependencies: <> */
 "use client";
 
-import GroupChat from "@/components/GroupChat";
-import type { Rooms } from "@/xmpp/rooms";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Avatar, AvatarEditor, AvatarProvider } from "@/components/Avatar";
 import BlocklistPanel from "@/components/BlocklistPanel";
 import ConnectDialog, { type ConnectCredentials } from "@/components/ConnectDialog";
 import FileUpload from "@/components/FileUpload";
+import GroupChat from "@/components/GroupChat";
 import MessageInput from "@/components/MessageInput";
 import MessageList from "@/components/MessageList";
 import MessageRecoveryPanel from "@/components/MessageRecoveryPanel";
@@ -42,6 +41,7 @@ import {
   toggleEmoji,
   XMPPClient,
 } from "@/xmpp";
+import type { Rooms } from "@/xmpp/rooms";
 import { answered, emptyPresence, receivePresence, reconcilePresence } from "@/xmpp/subscriptions";
 
 type UnreadEvent = { kind: "arrival"; peer: string; ids: string[] } | { kind: "read" | "remove"; peer: string; id: string };
