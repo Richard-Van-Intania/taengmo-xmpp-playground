@@ -7,6 +7,7 @@ import { toggleEmoji } from "./reactions";
 import { appendReply, createReplyFallback } from "./reply";
 import { type Changes, destroyQuery, ownerQuery, parseRoomSettings, type RoomSettings } from "./room-config";
 import { actor, mentions, mergeRoomLines, OCCUPANT, projectRoom, type RoomLine, RoomPage, roomLine } from "./room-history";
+import { moderationRequest, moderationVersion } from "./room-moderation";
 import { type UploadOptions, uploadFile } from "./upload";
 
 const USER = `${NS.MUC}#user`;
@@ -50,7 +51,7 @@ export function actionsFor(me: Member, target: Member): ModerationAction[] {
   return result;
 }
 export type Member = { jid?: string; visit: string; occupant?: string; nick: string; role: string; affiliation: string };
-const emptyHistory = { moderationNotice: "", occupants: false, publicJids: false, mentionCount: 0, loading: false, cursor: null as string | null, historyError: "", unread: 0, loaded: false };
+const emptyHistory = { moderation: "", typing: [] as string[], moderationNotice: "", occupants: false, publicJids: false, mentionCount: 0, loading: false, cursor: null as string | null, historyError: "", unread: 0, loaded: false };
 type Invitation = { room: string; from: string; password: string };
 type State = typeof emptyHistory & {
   service: string;
@@ -120,7 +121,7 @@ export class MucSession {
     try {
       const { features } = await discoverInfo(this.transport().iq, this.currentRoom());
       if (generation !== this.generation) return;
-      const identity = { occupants: features.has(OCCUPANT), publicJids: features.has("muc_nonanonymous") };
+      const identity = { moderation: moderationVersion(features), occupants: features.has(OCCUPANT), publicJids: features.has("muc_nonanonymous") };
       this.update(identity);
       this.ingest([]);
     } catch {
@@ -280,6 +281,9 @@ export class MucSession {
   }
 
   resetRoom(error = "") {
+    for (const timer of this.typingTimers.values()) clearTimeout(timer);
+    this.typingTimers.clear();
+    this.lastTyping = 0;
     this.events = [];
     this.pending.clear();
     this.page = undefined;
@@ -406,6 +410,57 @@ export class MucSession {
     const generation = this.generation;
     await this.transport().iq.request({ to: room, type: "set", payload: destroyQuery(reason) });
     if (generation === this.generation) this.resetRoom("Room destroyed");
+  }
+  changeNickname(value: string) {
+    const room = this.currentRoom();
+    const nick = value.trim();
+    if (!nick || nick.includes("/")) throw Error("Enter a nickname without slashes");
+    if (nick === this.state.nick) return;
+    this.update({ error: "" });
+    this.send(el(NS.CLIENT, "presence", { to: `${room}/${nick}` }));
+  }
+  setSubject(value: string) {
+    const msg = this.message();
+    msg.appendChild(el(NS.CLIENT, "subject", {}, value.trim()));
+    this.update({ error: "" });
+    this.send(msg);
+  }
+  canModerate(line: RoomLine) {
+    return !!(this.state.moderation && line.nick && line.roomId && !line.removed && !this.mine(line) && this.state.members.some((m) => m.nick === this.state.nick && m.role === "moderator"));
+  }
+  async moderateMessage(key: string, reason: string) {
+    this.moderator();
+    const line = this.original(key);
+    if (!this.canModerate(line) || !line.roomId) throw Error("Message cannot be moderated");
+    const payload = moderationRequest(this.state.moderation, line.roomId, reason);
+    await this.transport().iq.request({ type: "set", to: this.currentRoom(), payload });
+  }
+  private typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private lastTyping = 0;
+  typing(active: boolean) {
+    if (this.state.phase !== "joined" || this.state.members.find((m) => m.nick === this.state.nick)?.role === "visitor") return;
+    if (active ? Date.now() - this.lastTyping < 4000 : !this.lastTyping) return;
+    try {
+      const msg = this.message();
+      msg.appendChild(el(NS.CHAT_STATES, active ? "composing" : "paused"));
+      msg.appendChild(el(NS.HINTS, "no-store"));
+      this.send(msg);
+      this.lastTyping = active ? Date.now() : 0;
+    } catch {
+      /* A typing hint can be dropped during reconnect. */
+    }
+  }
+  private trackTyping(nick: string, active: boolean) {
+    const timer = this.typingTimers.get(nick);
+    if (!timer && !active) return;
+    clearTimeout(timer);
+    if (active)
+      this.typingTimers.set(
+        nick,
+        setTimeout(() => this.trackTyping(nick, false), 10000),
+      );
+    else this.typingTimers.delete(nick);
+    this.update({ typing: Array.from(this.typingTimers.keys()) });
   }
   private message() {
     const room = this.currentRoom();
@@ -594,13 +649,14 @@ export class MucSession {
       const item = child(x, USER, "item");
       const members = s.members.filter((m) => m.nick !== nick);
       if (type === "unavailable") {
+        this.trackTyping(nick, false);
         const renamed = codes.has("303") && item?.getAttribute("nick");
         const cause = codes.has("301") ? "banned" : codes.has("307") ? "kicked" : codes.has("321") ? "removed after an affiliation change" : codes.has("322") ? "removed because membership is required" : "";
         const reason = child(item, USER, "reason")?.textContent?.trim();
         const detail = reason ? ` — ${reason}` : "";
         if ((self || nick === s.nick) && !renamed) {
           this.resetRoom(child(x, USER, "destroy") ? "Room destroyed" : cause ? `You were ${cause}${detail}` : "");
-        } else this.update({ members, nick: self && renamed ? renamed : s.nick, moderationNotice: cause ? `${nick} was ${cause}${detail}` : s.moderationNotice });
+        } else this.update({ members, nick: (self || nick === s.nick) && renamed ? renamed : s.nick, moderationNotice: cause ? `${nick} was ${cause}${detail}` : s.moderationNotice });
       } else if (!type && item) {
         const previous = s.members.find((m) => m.nick === nick);
         const occupant = child(root, OCCUPANT, "occupant-id")?.getAttribute("id") || previous?.occupant;
@@ -622,7 +678,11 @@ export class MucSession {
     if (child(x, USER, "decline")) this.update({ error: "Invitation declined" });
     if (type !== "groupchat") return true;
     const subject = child(root, NS.CLIENT, "subject");
-    if (subject) this.update({ subject: subject.textContent ?? "" });
+    if (subject && !child(root, NS.CLIENT, "body") && !child(root, NS.CLIENT, "thread")) this.update({ subject: subject.textContent ?? "" });
+    if (nick && nick !== s.nick && !child(root, NS.DELAY, "delay") && s.members.some((m) => m.nick === nick)) {
+      if (child(root, NS.CLIENT, "body") || ["active", "paused", "inactive", "gone"].some((name) => child(root, NS.CHAT_STATES, name))) this.trackTyping(nick, false);
+      else if (child(root, NS.CHAT_STATES, "composing")) this.trackTyping(nick, true);
+    }
     const line = roomLine(root, room);
     if (line) {
       if (!line.delayed) line.visit = s.members.find((m) => m.nick === nick)?.visit;

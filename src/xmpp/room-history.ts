@@ -4,10 +4,13 @@ import { NS } from "./namespaces";
 import { type MessageReaction, parseReactions } from "./reactions";
 import { type MessageReply, parseReply } from "./reply";
 import { parseRetraction, parseRetractionTombstone } from "./retraction";
+import { type Moderation, moderationEvent } from "./room-moderation";
 import { isTrustedUploadUrl } from "./upload";
 
 export const OCCUPANT = "urn:xmpp:occupant-id:0";
 export type RoomLine = {
+  roomId?: string;
+  moderation?: Moderation;
   occupant?: string;
   visit?: string;
   reply?: MessageReply | null;
@@ -34,8 +37,10 @@ export function roomLine(root: Element, room: string, archiveId?: string, stamp?
   if (root.getAttribute("type") !== "groupchat" || from.split("/")[0] !== room) return null;
   const nick = from.slice(room.length + 1);
   const { body, reply } = parseReply(root, child(root, NS.CLIENT, "body")?.textContent ?? null);
-  const retract = parseRetraction(root);
-  const removed = !!parseRetractionTombstone(root);
+  const moderation = moderationEvent(root, room, !!archiveId);
+  if (moderation === null) return null;
+  const retract = moderation?.target ?? parseRetraction(root);
+  const removed = !!(moderation && !retract) || !!parseRetractionTombstone(root);
   const reaction = parseReactions(root);
   const replace = parseCorrection(root);
   const link = child(child(root, NS.OOB, "x"), NS.OOB, "url")?.textContent;
@@ -53,6 +58,8 @@ export function roomLine(root: Element, room: string, archiveId?: string, stamp?
   return {
     key: id ? `room:${id}` : JSON.stringify([nick, senderId || crypto.randomUUID()]),
     archiveId: id,
+    roomId: sid || archiveId,
+    moderation: moderation?.detail,
     senderId,
     nick,
     body: removed || retract ? "" : (body ?? ""),
@@ -86,6 +93,8 @@ export function mergeRoomLines(previous: RoomLine[], incoming: RoomLine[]) {
       const old = next[index];
       next[index] = {
         ...old,
+        roomId: old.roomId ?? line.roomId,
+        moderation: line.moderation ?? old.moderation,
         removed: old.removed || line.removed,
         occupant: old.occupant ?? line.occupant,
         visit: old.visit ?? line.visit,
@@ -113,16 +122,26 @@ export function sameAuthor(a: RoomLine, b: RoomLine, identity: RoomIdentity, ret
 export function projectRoom(events: RoomLine[], identity: RoomIdentity) {
   const lines: RoomLine[] = [];
   const byRoom = new Map<string, RoomLine>();
+  const byStanza = new Map<string, RoomLine>();
   const bySender = new Map<string, RoomLine>();
   const senderKey = (nick: string, id: string) => JSON.stringify([nick, id]);
   for (const e of events) {
     if (e.retract || e.replace || e.reaction) continue;
     const line = { ...e };
     lines.push(line);
+    if (e.roomId) byStanza.set(e.roomId, line);
     if (e.archiveId) byRoom.set(e.archiveId, line);
     if (e.senderId) bySender.set(senderKey(e.nick, e.senderId), line);
   }
   for (const e of events) {
+    if (e.moderation && e.retract && !e.nick) {
+      const target = byStanza.get(e.retract);
+      if (target) {
+        target.removed = true;
+        target.moderation = e.moderation;
+      } else if (!lines.some((l) => l.removed && l.retract === e.retract)) lines.push({ ...e, removed: true });
+      continue;
+    }
     if (!e.nick) continue;
     if (e.retract) {
       const target = byRoom.get(e.retract);
@@ -148,7 +167,7 @@ export function projectRoom(events: RoomLine[], identity: RoomIdentity) {
       line.reply = null;
       line.votes = undefined;
     }
-  return lines;
+  return lines.sort((a, b) => a.time - b.time);
 }
 export function mentions(body: string, nick: string) {
   if (!nick) return false;

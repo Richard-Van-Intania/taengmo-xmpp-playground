@@ -183,7 +183,46 @@ function RoomView({ session, username, manager, service }: { service: UploadServ
             </button>
           </div>
           {me?.affiliation === "owner" && <RoomSettingsPanel key={s.room} room={s.room} session={session} />}
-          {s.subject && <p>{s.subject}</p>}
+          {s.subject && (
+            <p className="break-words">
+              <strong>Topic</strong> {s.subject}
+            </p>
+          )}
+          <details className="space-y-2">
+            <summary className="cursor-pointer">Topic and nickname</summary>
+            <form
+              key={`nick-${s.nick}`}
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const value = String(new FormData(e.currentTarget).get("nickname") ?? "");
+                void run(() => session.changeNickname(value));
+              }}
+            >
+              <input name="nickname" className={input} aria-label="New room nickname" defaultValue={s.nick} required />
+              <button type="submit" className={button}>
+                Change nickname
+              </button>
+            </form>
+            {me && me.role !== "visitor" && (
+              <form
+                key={`topic-${s.subject}`}
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const value = String(new FormData(e.currentTarget).get("topic") ?? "");
+                  void run(() => session.setSubject(value));
+                }}
+              >
+                <input name="topic" className={input} aria-label="Room topic" placeholder="Leave blank to clear the topic" defaultValue={s.subject} />
+                <button type="submit" className={button}>
+                  Set topic
+                </button>
+              </form>
+            )}
+            <small>Room permissions apply. Changing your nickname here leaves your bookmark unchanged.</small>
+          </details>
+          {me?.role === "moderator" && !s.moderation && <small className="block">This room has not advertised message moderation (XEP-0425).</small>}
           <RoomModeration key={JSON.stringify([s.room, me?.visit, me?.role, me?.affiliation])} session={session} />
           <form
             className="flex gap-2"
@@ -256,6 +295,13 @@ function RoomView({ session, username, manager, service }: { service: UploadServ
             ))}
             <div ref={bottom} className="h-px" />
           </div>
+          <p aria-live="polite" className="min-h-5 text-sm">
+            {s.typing.length > 0 && (
+              <>
+                {s.typing.join(", ")} {s.typing.length === 1 ? "is" : "are"} typing…
+              </>
+            )}
+          </p>
           <RoomComposer key={action ? action.kind + action.key : "write"} action={action} cancel={() => setAction(null)} service={service} session={session} run={run} />
           {s.lines.some((l) => !l.removed && !l.archiveId) && <small className="block">Replies and reactions need a room-assigned message ID.</small>}
           {!s.occupants && !s.publicJids && <small className="block">Unsend requires verified occupant identities in this room.</small>}

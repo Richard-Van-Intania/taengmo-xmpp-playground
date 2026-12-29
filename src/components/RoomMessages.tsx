@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MucSession } from "@/xmpp/muc";
 import { mentions, type RoomLine } from "@/xmpp/room-history";
 import type { Rooms } from "@/xmpp/rooms";
@@ -45,6 +45,8 @@ export function MentionAlerts({ manager }: { manager: Rooms }) {
 }
 export function RoomMessage({ line, session, start, run, quoted }: { line: RoomLine; session: MucSession; start: (a: Action) => void; run: (fn: () => void) => Promise<void>; quoted?: RoomLine }) {
   const s = session.snapshot();
+  const [confirming, setConfirming] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const mine = session.mine(line);
   const muted = s.members.find((m) => m.nick === s.nick)?.role === "visitor";
   const counts = new Map<string, number>();
@@ -59,7 +61,16 @@ export function RoomMessage({ line, session, start, run, quoted }: { line: RoomL
         {new Date(line.time).toLocaleString()} {line.edited && !line.removed ? "· edited" : ""}
       </small>
       {line.removed ? (
-        <p className="italic">This message was unsent</p>
+        <p className="italic break-words">
+          {line.moderation ? (
+            <>
+              Removed by {line.moderation.by || "a moderator"}
+              {line.moderation.reason && <> — {line.moderation.reason}</>}
+            </>
+          ) : (
+            "This message was unsent"
+          )}
+        </p>
       ) : (
         <>
           {line.reply && (
@@ -107,6 +118,11 @@ export function RoomMessage({ line, session, start, run, quoted }: { line: RoomL
                 Edit
               </button>
             )}
+            {session.canModerate(line) && (
+              <button className={btn} type="button" disabled={waiting} onClick={() => setConfirming(true)}>
+                Moderate message
+              </button>
+            )}
             {mine && session.canRetract(line) && (
               <button
                 type="button"
@@ -122,6 +138,30 @@ export function RoomMessage({ line, session, start, run, quoted }: { line: RoomL
           </div>
         </>
       )}
+      {confirming && session.canModerate(line) && (
+        <form
+          className="flex flex-wrap gap-2 rounded border p-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (waiting) return;
+            const reason = String(new FormData(event.currentTarget).get("reason") ?? "");
+            setWaiting(true);
+            void run(async () => {
+              await session.moderateMessage(line.key, reason);
+              setConfirming(false);
+            }).finally(() => setWaiting(false));
+          }}
+        >
+          <p className="w-full">Remove this message from {line.nick}? The reason may be visible to everyone.</p>
+          <input className="min-w-0 flex-1 rounded border p-2" name="reason" aria-label="Message removal reason" placeholder="Optional reason" maxLength={500} disabled={waiting} />
+          <button type="submit" className={btn} disabled={waiting}>
+            Confirm removal
+          </button>
+          <button type="button" className={btn} disabled={waiting} onClick={() => setConfirming(false)}>
+            Cancel
+          </button>
+        </form>
+      )}
     </article>
   );
 }
@@ -131,6 +171,18 @@ export function RoomComposer({ session, action, cancel, service, run }: { sessio
   const editing = action?.kind === "edit";
   const muted = s.members.find((m) => m.nick === s.nick)?.role === "visitor";
   const input = useRef<HTMLInputElement>(null);
+  const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      clearTimeout(pause.current);
+      session.typing(false);
+    },
+    [session],
+  );
+  function stopTyping() {
+    clearTimeout(pause.current);
+    session.typing(false);
+  }
   return (
     <>
       {action && (
@@ -150,6 +202,7 @@ export function RoomComposer({ session, action, cancel, service, run }: { sessio
           const field = input.current;
           if (!field?.value.trim()) return;
           void run(() => {
+            stopTyping();
             session.post(field.value, action ?? undefined);
             if (!editing) {
               session.draft = "";
@@ -187,9 +240,13 @@ export function RoomComposer({ session, action, cancel, service, run }: { sessio
           aria-label="Room message"
           placeholder={`Message ${s.room}`}
           required
+          onBlur={stopTyping}
           defaultValue={editing ? target?.body : session.draft}
           onChange={(e) => {
             if (!editing) session.draft = e.target.value;
+            clearTimeout(pause.current);
+            session.typing(!!e.target.value.trim());
+            pause.current = setTimeout(stopTyping, 5000);
           }}
         />
         <button type="submit" disabled={muted || (!!action && (!target || target.removed))} className={btn}>
