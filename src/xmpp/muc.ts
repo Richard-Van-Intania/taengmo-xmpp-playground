@@ -49,25 +49,50 @@ export class MucSession {
     }
   }
   private pendingAutojoin = "";
+  private rechecked = false;
+  private autoAttempt = 0;
+  private retryTimer?: ReturnType<typeof setTimeout>;
   private existingOnly = false;
   readonly bookmarks = new Bookmarks(
     () => this.transport().iq,
     () => this.tryAutojoin(),
   );
   startBookmarks(jid: string, resumed = false) {
+    clearTimeout(this.retryTimer);
+    this.rechecked = false;
     this.pendingAutojoin = resumed ? "" : jid.split("@")[0];
+    console.info("MUC autojoin", resumed ? "Session resumed, keeping current room" : "Waiting for bookmarks and discovery");
     this.bookmarks.start(jid);
   }
   private tryAutojoin() {
-    const { items, ready } = this.bookmarks.snapshot();
+    const { items, ready, saving } = this.bookmarks.snapshot();
+    if (saving) this.pendingAutojoin = "";
     if (!this.pendingAutojoin || !this.state.service || !ready) return;
     const fallback = this.pendingAutojoin;
-    this.pendingAutojoin = "";
     const b = items.find((item) => item.autojoin && this.isRoom(item.room));
-    if (!b || this.state.phase !== "idle") return;
+    if (!items.length && !this.rechecked && this.state.phase === "idle") {
+      this.rechecked = true;
+      console.info("MUC autojoin", "Rechecking empty bookmark list");
+      this.retryTimer = setTimeout(() => {
+        if (this.pendingAutojoin && !this.bookmarks.snapshot().loading) void this.bookmarks.refresh();
+      }, 1200);
+      return;
+    }
+    this.pendingAutojoin = "";
+    clearTimeout(this.retryTimer);
+    if (!b || this.state.phase !== "idle") {
+      console.info("MUC autojoin", "Skipped", { service: this.state.service, phase: this.state.phase, count: items.length });
+      return;
+    }
+    this.attemptAutojoin(b.room, b.nick || fallback, 1);
+  }
+  private attemptAutojoin(room: string, nick: string, attempt: number) {
     try {
-      this.join(b.room, b.nick || fallback, "", true);
+      this.join(room, nick, "", true);
+      this.autoAttempt = attempt;
+      console.info("MUC autojoin", "Presence sent", { room, attempt });
     } catch (e) {
+      console.warn("MUC autojoin", "Could not send presence", e);
       this.update({ error: e instanceof Error ? e.message : "Autojoin failed" });
     }
   }
@@ -117,6 +142,9 @@ export class MucSession {
   }
 
   resetRoom(error = "") {
+    this.pendingAutojoin = "";
+    this.autoAttempt = 0;
+    clearTimeout(this.retryTimer);
     clearTimeout(this.timer);
     this.generation++;
     this.update({ phase: "idle", members: [], lines: [], subject: "", error });
@@ -142,6 +170,8 @@ export class MucSession {
     x.appendChild(el(NS.MUC, "history", { maxstanzas: "30" }));
     p.appendChild(x);
     this.send(p);
+    clearTimeout(this.retryTimer);
+    this.autoAttempt = 0;
     this.pendingAutojoin = "";
     this.existingOnly = existingOnly;
     this.generation++;
@@ -166,6 +196,8 @@ export class MucSession {
     this.timer = setTimeout(() => this.resetRoom("Leave confirmation timed out"), 10000);
   }
   private joined() {
+    if (this.autoAttempt) console.info("MUC autojoin", "Joined", this.state.room);
+    this.autoAttempt = 0;
     clearTimeout(this.timer);
     this.update({ phase: "joined", invites: this.state.invites.filter((i) => i.room !== this.state.room) });
   }
@@ -264,7 +296,22 @@ export class MucSession {
     if (type === "error") {
       const error = child(root, NS.CLIENT, "error");
       const reason = Array.from(error?.children ?? []).find((c) => c.localName !== "text")?.localName ?? "Room request failed";
-      if (presence && s.phase === "joining") this.resetRoom(reason);
+      if (presence && s.phase === "joining" && this.autoAttempt) {
+        const attempt = this.autoAttempt;
+        console.warn("MUC autojoin", "Rejected", { room, reason, attempt });
+        this.resetRoom(`Autojoin failed (${reason})`);
+        if (attempt === 1 && ["conflict", "resource-constraint", "service-unavailable"].includes(reason)) {
+          this.update({ error: `Autojoin (${reason}). Retrying once…` });
+          this.retryTimer = setTimeout(() => {
+            const current = this.bookmarks.snapshot();
+            if (!current.ready || !current.items.some((b) => b.room === room && b.autojoin)) {
+              this.update({ error: "" });
+              return;
+            }
+            this.attemptAutojoin(room, s.nick, 2);
+          }, 2500);
+        }
+      } else if (presence && s.phase === "joining") this.resetRoom(reason);
       else this.update({ error: reason });
       return true;
     }
