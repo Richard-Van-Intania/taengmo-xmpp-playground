@@ -19,8 +19,38 @@ function el(ns: string, name: string, attrs: Record<string, string> = {}, text?:
 function child(root: Element | undefined, ns: string, name: string) {
   return root && Array.from(root.children).find((c) => c.namespaceURI === ns && c.localName === name);
 }
-type Member = { visit: string; occupant?: string; nick: string; role: string; affiliation: string };
-const emptyHistory = { occupants: false, publicJids: false, mentionCount: 0, loading: false, cursor: null as string | null, historyError: "", unread: 0, loaded: false };
+const ADMIN = `${NS.MUC}#admin`;
+export type ListKind = "member" | "admin" | "outcast";
+const changes = {
+  Kick: { role: "none" },
+  Mute: { role: "visitor" },
+  "Give voice": { role: "participant" },
+  "Make moderator": { role: "moderator" },
+  "Remove moderator": { role: "participant" },
+  Ban: { affiliation: "outcast" },
+  "Grant membership": { affiliation: "member" },
+  "Revoke membership": { affiliation: "none" },
+  "Make admin": { affiliation: "admin" },
+  "Demote to member": { affiliation: "member" },
+} as const;
+export type ModerationAction = keyof typeof changes;
+export function actionsFor(me: Member, target: Member): ModerationAction[] {
+  if (me.role !== "moderator" || target.nick === me.nick || (me.jid && target.jid === me.jid) || target.affiliation === "owner") return [];
+  const owner = me.affiliation === "owner";
+  if (target.affiliation === "admin") return owner && target.jid ? ["Demote to member"] : [];
+  const result: ModerationAction[] = [];
+  if (target.role !== "moderator") result.push(target.role === "visitor" ? "Give voice" : "Mute", "Kick");
+  if (owner || me.affiliation === "admin") {
+    result.push(target.role === "moderator" ? "Remove moderator" : "Make moderator");
+    if (target.jid) {
+      result.push(target.affiliation === "member" ? "Revoke membership" : "Grant membership", "Ban");
+      if (owner) result.push("Make admin");
+    }
+  }
+  return result;
+}
+export type Member = { jid?: string; visit: string; occupant?: string; nick: string; role: string; affiliation: string };
+const emptyHistory = { moderationNotice: "", occupants: false, publicJids: false, mentionCount: 0, loading: false, cursor: null as string | null, historyError: "", unread: 0, loaded: false };
 type Invitation = { room: string; from: string; password: string };
 type State = typeof emptyHistory & {
   service: string;
@@ -456,11 +486,60 @@ export class MucSession {
     this.invitation(invite.room, invite.from, "decline");
     this.update({ invites: this.state.invites.filter((i) => i !== invite) });
   }
-  async changeRole(nick: string, role: "moderator" | "participant" | "visitor" | "none") {
-    const to = this.currentRoom();
-    const query = el(`${NS.MUC}#admin`, "query");
-    query.appendChild(el(`${NS.MUC}#admin`, "item", { nick, role }));
-    await this.transport().iq.request({ type: "set", to, payload: query });
+  private moderator() {
+    this.currentRoom();
+    const me = this.state.members.find((m) => m.nick === this.state.nick);
+    if (me?.role !== "moderator") throw Error("Moderator access required");
+    return me;
+  }
+  private requireList(list: ListKind) {
+    const me = this.moderator();
+    if (me.affiliation !== "owner" && !(me.affiliation === "admin" && list !== "admin")) throw Error("Insufficient room privileges");
+    return me;
+  }
+  async affiliations(list: ListKind) {
+    this.requireList(list);
+    const generation = this.generation;
+    const query = el(ADMIN, "query");
+    query.appendChild(el(ADMIN, "item", { affiliation: list }));
+    const response = await this.transport().iq.request({ to: this.currentRoom(), type: "get", payload: query });
+    if (generation !== this.generation) throw Error("Room changed");
+    this.requireList(list);
+    const result = child(response, ADMIN, "query");
+    if (!result) throw Error("Invalid room list");
+    return Array.from(result.children).flatMap((item) => {
+      const jid = item.getAttribute("jid")?.split("/")[0];
+      if (!jid || item.namespaceURI !== ADMIN || item.localName !== "item" || item.getAttribute("affiliation") !== list) return [];
+      return [{ jid, reason: child(item, ADMIN, "reason")?.textContent ?? "" }];
+    });
+  }
+  async moderate(target: Member, action: ModerationAction, reason: string) {
+    const me = this.moderator();
+    const current = this.state.members.find((m) => m.visit === target.visit);
+    if (!current || current.nick !== target.nick || current.jid !== target.jid || current.role !== target.role || current.affiliation !== target.affiliation || !actionsFor(me, current).includes(action))
+      throw Error("Participant or permissions changed. Select again.");
+    const change = changes[action];
+    let attrs: Record<string, string>;
+    if ("role" in change) attrs = { nick: current.nick, role: change.role };
+    else {
+      if (!current.jid) throw Error("Account address unavailable");
+      attrs = { jid: current.jid, affiliation: change.affiliation };
+    }
+    await this.adminSet(attrs, reason);
+  }
+  async removeAffiliation(list: ListKind, jid: string, reason: string) {
+    const generation = this.generation;
+    const me = this.requireList(list);
+    if (!jid || jid === me.jid || !(await this.affiliations(list)).some((row) => row.jid === jid) || generation !== this.generation) throw Error("Room list changed. Refresh and try again.");
+    this.requireList(list);
+    await this.adminSet({ jid, affiliation: list === "admin" ? "member" : "none" }, reason);
+  }
+  private async adminSet(attrs: Record<string, string>, reason: string) {
+    const query = el(ADMIN, "query");
+    const item = el(ADMIN, "item", attrs);
+    if (reason.trim()) item.appendChild(el(ADMIN, "reason", {}, reason.trim()));
+    query.appendChild(item);
+    await this.transport().iq.request({ type: "set", to: this.currentRoom(), payload: query });
   }
   handle(root: Element): boolean {
     if (this.page?.collect(root)) return true;
@@ -516,14 +595,18 @@ export class MucSession {
       const members = s.members.filter((m) => m.nick !== nick);
       if (type === "unavailable") {
         const renamed = codes.has("303") && item?.getAttribute("nick");
+        const cause = codes.has("301") ? "banned" : codes.has("307") ? "kicked" : codes.has("321") ? "removed after an affiliation change" : codes.has("322") ? "removed because membership is required" : "";
+        const reason = child(item, USER, "reason")?.textContent?.trim();
+        const detail = reason ? ` — ${reason}` : "";
         if ((self || nick === s.nick) && !renamed) {
-          this.resetRoom(child(x, USER, "destroy") ? "Room destroyed" : codes.has("322") ? "Membership required" : codes.has("307") ? "You were kicked from the room" : codes.has("301") ? "You were banned from the room" : "");
-        } else this.update({ members, nick: self && renamed ? renamed : s.nick });
+          this.resetRoom(child(x, USER, "destroy") ? "Room destroyed" : cause ? `You were ${cause}${detail}` : "");
+        } else this.update({ members, nick: self && renamed ? renamed : s.nick, moderationNotice: cause ? `${nick} was ${cause}${detail}` : s.moderationNotice });
       } else if (!type && item) {
         const previous = s.members.find((m) => m.nick === nick);
         const occupant = child(root, OCCUPANT, "occupant-id")?.getAttribute("id") || previous?.occupant;
-        members.push({ nick, occupant, visit: previous?.visit ?? crypto.randomUUID(), role: item.getAttribute("role") ?? "", affiliation: item.getAttribute("affiliation") ?? "" });
-        this.update({ members, nick: self ? nick : s.nick });
+        members.push({ nick, jid: item.getAttribute("jid")?.split("/")[0], occupant, visit: previous?.visit ?? crypto.randomUUID(), role: item.getAttribute("role") ?? "", affiliation: item.getAttribute("affiliation") ?? "" });
+        const reason = child(item, USER, "reason")?.textContent?.trim();
+        this.update({ members, nick: self ? nick : s.nick, moderationNotice: reason ? `${nick} — ${reason}` : s.moderationNotice });
         if (self && s.phase === "joining") {
           if (this.existingOnly) console.info("MUC bookmark join", "Self presence", room, Array.from(codes));
           if (codes.has("201") && this.existingOnly) {

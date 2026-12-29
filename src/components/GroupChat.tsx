@@ -6,6 +6,7 @@ import MessageSearch from "./MessageSearch";
 import RoomBookmarks from "./RoomBookmarks";
 import RoomBrowser from "./RoomBrowser";
 import { type Action, MentionAlerts, RoomComposer, RoomMessage } from "./RoomMessages";
+import RoomModeration from "./RoomModeration";
 import RoomSettingsPanel from "./RoomSettingsPanel";
 
 const input = "min-w-0 flex-1 rounded border px-3 py-2";
@@ -183,39 +184,7 @@ function RoomView({ session, username, manager, service }: { service: UploadServ
           </div>
           {me?.affiliation === "owner" && <RoomSettingsPanel key={s.room} room={s.room} session={session} />}
           {s.subject && <p>{s.subject}</p>}
-          <details open>
-            <summary>Participants ({s.members.length})</summary>
-            {s.members.map((m) => (
-              <div key={m.nick} className="flex flex-wrap items-center gap-2 py-1">
-                <strong>{m.nick}</strong> {m.role} · {m.affiliation}
-                {me?.role === "moderator" && m.nick !== s.nick && (
-                  <>
-                    {(me.affiliation === "owner" || me.affiliation === "admin") && (
-                      <button type="button" className={button} onClick={() => void run(() => session.changeRole(m.nick, m.role === "moderator" ? "participant" : "moderator"))}>
-                        {m.role === "moderator" ? "Remove moderator" : "Make moderator"}
-                      </button>
-                    )}
-                    {m.role !== "moderator" && (
-                      <>
-                        <button type="button" className={button} onClick={() => void run(() => session.changeRole(m.nick, m.role === "visitor" ? "participant" : "visitor"))}>
-                          {m.role === "visitor" ? "Give voice" : "Mute"}
-                        </button>
-                        <button
-                          type="button"
-                          className={button}
-                          onClick={() => {
-                            if (window.confirm(`Kick ${m.nick}?`)) void run(() => session.changeRole(m.nick, "none"));
-                          }}
-                        >
-                          Kick
-                        </button>
-                      </>
-                    )}
-                  </>
-                )}
-              </div>
-            ))}
-          </details>
+          <RoomModeration key={JSON.stringify([s.room, me?.visit, me?.role, me?.affiliation])} session={session} />
           <form
             className="flex gap-2"
             onSubmit={(e) => {
