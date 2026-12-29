@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { MucSession } from "@/xmpp/muc";
 import RoomBrowser from "./RoomBrowser";
+import RoomSettingsPanel from "./RoomSettingsPanel";
 
 const input = "min-w-0 flex-1 rounded border px-3 py-2";
 const button = "cursor-pointer rounded border px-3 py-2 disabled:opacity-50";
@@ -83,6 +84,7 @@ export default function GroupChat({ session, username }: { session: MucSession; 
               Leave room
             </button>
           </div>
+          {me?.affiliation === "owner" && <RoomSettingsPanel key={s.room} room={s.room} session={session} />}
           {s.subject && <p>{s.subject}</p>}
           <details open>
             <summary>Participants ({s.members.length})</summary>

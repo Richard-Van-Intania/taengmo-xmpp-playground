@@ -1,6 +1,7 @@
 import { discoverInfo, discoverItems } from "./discovery";
 import type { IQManager } from "./iq";
 import { NS } from "./namespaces";
+import { type Changes, destroyQuery, ownerQuery, parseRoomSettings, type RoomSettings } from "./room-config";
 
 const USER = `${NS.MUC}#user`;
 function el(ns: string, name: string, attrs: Record<string, string> = {}, text?: string) {
@@ -157,6 +158,38 @@ export class MucSession {
     if (this.state.phase !== "joined") throw Error("Join a room first");
     return this.state.room;
   }
+  private requireOwner(room: string) {
+    const { members, nick } = this.state;
+    if (this.currentRoom() !== room || !members.some((m) => m.nick === nick && m.affiliation === "owner")) throw Error("Room owner access required");
+  }
+  async loadSettings(room: string) {
+    this.requireOwner(room);
+    const generation = this.generation;
+    const response = await this.transport().iq.request({ to: room, type: "get", payload: ownerQuery() });
+    if (generation !== this.generation) throw Error("Room changed");
+    this.requireOwner(room);
+    return parseRoomSettings(room, response);
+  }
+  async saveSettings(settings: RoomSettings, changes: Changes) {
+    this.requireOwner(settings.room);
+    // Carry forward server options changed by another owner since the panel opened.
+    const latest = await this.loadSettings(settings.room);
+    this.requireOwner(settings.room);
+    for (const field of settings.controls) {
+      if (changes[field.key] === undefined) continue;
+      if (latest.controls.find((c) => c.key === field.key)?.value !== field.value) {
+        throw Error("Room settings changed. Reload before saving.");
+      }
+    }
+    await this.transport().iq.request({ to: settings.room, type: "set", payload: latest.submit(changes) });
+  }
+  async destroyRoom(room: string, confirmation: string, reason: string) {
+    this.requireOwner(room);
+    if (confirmation !== room) throw Error("Enter the exact room JID");
+    const generation = this.generation;
+    await this.transport().iq.request({ to: room, type: "set", payload: destroyQuery(reason) });
+    if (generation === this.generation) this.resetRoom("Room destroyed");
+  }
   post(text: string) {
     if (!text.trim()) return;
     const id = crypto.randomUUID();
@@ -221,7 +254,7 @@ export class MucSession {
       if (type === "unavailable") {
         const renamed = codes.has("303") && item?.getAttribute("nick");
         if ((self || nick === s.nick) && !renamed) {
-          this.resetRoom(codes.has("307") ? "You were kicked from the room" : codes.has("301") ? "You were banned from the room" : "");
+          this.resetRoom(child(x, USER, "destroy") ? "Room destroyed" : codes.has("322") ? "Membership required" : codes.has("307") ? "You were kicked from the room" : codes.has("301") ? "You were banned from the room" : "");
         } else this.update({ members, nick: self && renamed ? renamed : s.nick });
       } else if (!type && item) {
         members.push({ nick, role: item.getAttribute("role") ?? "", affiliation: item.getAttribute("affiliation") ?? "" });
