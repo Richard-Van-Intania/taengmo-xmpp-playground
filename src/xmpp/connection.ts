@@ -1,5 +1,3 @@
-import { pushCommand, type PushCommand } from "./push";
-import { Rooms } from "./rooms";
 import { authenticatePlain, getAuthMechanisms } from "./authentication";
 import { type Avatar, answerCapabilities, avatarEvent, capabilityVersion, fetchAvatar, publishAvatar } from "./avatar";
 import { acknowledgeBlockingPush, applyBlockingPush, type BlockingPush, blockUsers, getBlocklist, parseBlockingPush, unblockAllUsers, unblockUsers } from "./blocking";
@@ -15,10 +13,12 @@ import { type ChatMessage, parseMessage, type SendMessageOptions, sendMessage } 
 import { NS } from "./namespaces";
 import { isPingRequest, type PingResult, respondToPing, sendPing } from "./ping";
 import { type Presence, type PresenceOptions, parsePresence, sendPresence, sendUnavailablePresence } from "./presence";
+import { type PushCommand, pushCommand } from "./push";
 import { type ReactionUpdate, sendReactions } from "./reactions";
 import { type DeliveryReceipt, parseReceipt, requestsReceipt, sendReceipt } from "./receipts";
 import { buildRetryXml, MessageRecoveryQueue, type ReconciliationResult, type RecoverableMessage, type RecoveryEvent, type RecoveryReason } from "./recovery";
 import { type MessageRetraction, type SendRetractionOptions, sendRetraction } from "./retraction";
+import { Rooms } from "./rooms";
 import { acknowledgeRosterPush, parseRosterPush, type RosterItem, type RosterPush, removeRosterItem, requestRoster, type SaveRosterItemOptions, saveRosterItem } from "./roster";
 import { createManagedSocket, type PendingStanza, type StreamManagement, type StreamManagementInfo } from "./stream-management";
 import { type SubscriptionAction, sendSubscription } from "./subscriptions";
@@ -143,10 +143,13 @@ export class XMPPClient {
 
   public onError?: (error: Error) => void;
 
-  public readonly muc = new Rooms(() => {
-    if (!this.socket || !this.iq || !this.isOnline) throw new Error("Offline");
-    return {socket: this.socket, iq: this.iq};
-  }, (peer) => this.isBlocked(peer));
+  public readonly muc = new Rooms(
+    () => {
+      if (!this.socket || !this.iq || !this.isOnline) throw new Error("Offline");
+      return { socket: this.socket, iq: this.iq };
+    },
+    (peer) => this.isBlocked(peer),
+  );
   public onOnline?: (jid: string) => void;
 
   public onChatState?: (notification: ChatStateNotification) => void;
